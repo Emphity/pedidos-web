@@ -163,7 +163,7 @@ export function listPanelOrders(): {
   const pending: PanelOrder[] = [];
   const delivered: PanelOrder[] = [];
   const cancelled: PanelOrder[] = [];
-  for (const order of [...allOrders].reverse()) {
+  for (const order of allOrders) {
     const items = itemsByOrder.get(order.id) ?? [];
     const totalOrdered = items.reduce((sum, i) => sum + i.qty * i.unitPrice, 0);
     const totalDelivered = items.reduce(

@@ -11,7 +11,7 @@ export function formatMoney(value: number): string {
 export function optionsLabel(options: Record<string, boolean>): string {
   return Object.entries(options)
     .map(([topping, wanted]) => `${wanted ? "con" : "sin"} ${topping}`)
-    .join(" y ");
+    .join(", ");
 }
 
 export function lineLabel(
