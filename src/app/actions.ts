@@ -10,6 +10,7 @@ import {
   startStaffSession,
 } from "@/lib/session";
 import { rateLimit } from "@/lib/rate-limit";
+import { publish } from "@/lib/events";
 import {
   createOrder,
   placeOrderSchema,
@@ -55,6 +56,7 @@ export async function placeOrderAction(
     }
     const placed = createOrder(parsed.data);
     revalidatePath("/mozo");
+    publish();
     return { ok: true, code: placed.code };
   } catch (error) {
     return fail(error);
@@ -113,6 +115,7 @@ export async function deliverUnitAction(itemId: number): Promise<ActionResult> {
     }
     deliverUnit(itemId);
     revalidatePath("/mozo");
+    publish();
     return { ok: true, code: "" };
   } catch (error) {
     return fail(error);
@@ -128,6 +131,7 @@ export async function deliverWholeOrderAction(
     }
     deliverWholeOrder(orderId);
     revalidatePath("/mozo");
+    publish();
     return { ok: true, code: "" };
   } catch (error) {
     return fail(error);
@@ -141,6 +145,7 @@ export async function cancelOrderAction(orderId: number): Promise<ActionResult> 
     }
     cancelOrder(orderId);
     revalidatePath("/mozo");
+    publish();
     return { ok: true, code: "" };
   } catch (error) {
     return fail(error);
@@ -156,6 +161,7 @@ export async function confirmPaymentAction(
     }
     confirmPayment(orderId);
     revalidatePath("/mozo");
+    publish();
     return { ok: true, code: "" };
   } catch (error) {
     return fail(error);
@@ -171,6 +177,7 @@ export async function markItemReadyAction(
     }
     markItemReady(itemId);
     revalidatePath("/mozo");
+    publish();
     return { ok: true, code: "" };
   } catch (error) {
     return fail(error);

@@ -178,6 +178,10 @@ function OrderCard({
   const remaining = order.totalOrdered - order.totalDelivered;
   const isPending = !order.cancelled && !order.fullyDelivered && remaining > 0;
 
+  const pendingFirstItems = [...order.items].sort(
+    (a, b) => Number(b.qty - b.deliveredQty > 0) - Number(a.qty - a.deliveredQty > 0),
+  );
+
   function confirmPayment() {
     if (
       window.confirm(
@@ -242,7 +246,7 @@ function OrderCard({
       </header>
 
       <ul className="mt-3 flex flex-col divide-y divide-line">
-        {order.items.map((item) => (
+        {pendingFirstItems.map((item) => (
           <ItemRow
             key={item.id}
             item={item}

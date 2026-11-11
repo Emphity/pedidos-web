@@ -387,5 +387,18 @@ export function getOrderStates(
       preparingItems,
     };
   }
+
+  const known = new Set(rows.map((order) => order.code));
+  for (const code of clean) {
+    if (!known.has(code)) {
+      result[code] = {
+        active: false,
+        paid: false,
+        fullyReady: false,
+        readyItems: [],
+        preparingItems: [],
+      };
+    }
+  }
   return result;
 }

@@ -22,7 +22,7 @@ export default async function MozoPage() {
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-16 pt-6">
-      <AutoRefresh intervalMs={5000} />
+      <AutoRefresh />
       <header className="mb-4 flex items-center justify-between gap-2">
         <div className="flex items-center gap-3">
           <Image

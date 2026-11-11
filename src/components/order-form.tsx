@@ -43,12 +43,13 @@ export function OrderForm({
   onPlaced?: (code: string, payment: "efectivo" | "transferencia") => void;
   showDeliveredNote?: boolean;
 }) {
-  const [step, setStep] = useState(1);
+  const [payOpen, setPayOpen] = useState(false);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [payment, setPayment] = useState<"efectivo" | "transferencia">(
     "efectivo",
   );
   const [openProductId, setOpenProductId] = useState<number | null>(null);
+  const [cartOpen, setCartOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -74,7 +75,8 @@ export function OrderForm({
       });
       if (result.ok) {
         setCart([]);
-        setStep(1);
+        setPayOpen(false);
+        setCartOpen(false);
         onPlaced?.(result.code, payment);
       } else {
         setError(result.error);
@@ -84,190 +86,203 @@ export function OrderForm({
 
   return (
     <div className="flex flex-col gap-4">
-      <ol className="flex items-center gap-2 text-xs font-medium text-muted">
-        {[1, 2].map((n) => (
-          <li key={n} className="flex items-center gap-2 flex-1">
-            <button
-              type="button"
-              onClick={() => setStep(n)}
-              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
-                step >= n
-                  ? "bg-brand text-white"
-                  : "bg-line text-muted"
-              }`}
-              aria-current={step === n}
-            >
-              {n}
-            </button>
-            <span
-              className={`${step === n ? "text-ink" : ""} truncate`}
-            >
-              {n === 1 ? "La carta" : "Pago y confirmar"}
-            </span>
-          </li>
-        ))}
-      </ol>
+      <CatalogSection
+        title="Comidas"
+        items={catalog.filter((p) => p.category === "comida")}
+        openProductId={openProductId}
+        setOpenProductId={setOpenProductId}
+        onAdd={(product, qty, options) => {
+          setCart((current) =>
+            addToCart(current, product.id, qty, options, product.stock),
+          );
+        }}
+      />
+      <CatalogSection
+        title="Bebidas"
+        items={catalog.filter((p) => p.category === "bebida")}
+        openProductId={openProductId}
+        setOpenProductId={setOpenProductId}
+        onAdd={(product, qty, options) => {
+          setCart((current) =>
+            addToCart(current, product.id, qty, options, product.stock),
+          );
+        }}
+      />
 
-      {step === 1 && (
-        <>
-          <CatalogSection
-            title="Comidas"
-            items={catalog.filter((p) => p.category === "comida")}
-            openProductId={openProductId}
-            setOpenProductId={setOpenProductId}
-            onAdd={(product, qty, options) => {
-              setCart((current) =>
-                addToCart(current, product.id, qty, options, product.stock),
-              );
-            }}
-          />
-          <CatalogSection
-            title="Bebidas"
-            items={catalog.filter((p) => p.category === "bebida")}
-            openProductId={openProductId}
-            setOpenProductId={setOpenProductId}
-            onAdd={(product, qty, options) => {
-              setCart((current) =>
-                addToCart(current, product.id, qty, options, product.stock),
-              );
-            }}
-          />
+      <button
+        type="button"
+        disabled={cart.length === 0}
+        onClick={() => setCartOpen(true)}
+        className="fixed right-4 bottom-4 z-40 rounded-full bg-brand px-5 py-3 text-base font-semibold text-white shadow-lg disabled:opacity-40"
+      >
+        Ver pedido{total > 0 ? ` · ${formatMoney(total)}` : ""}
+      </button>
+
+      {cartOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end">
           <button
             type="button"
-            disabled={cart.length === 0}
-            onClick={() => setStep(2)}
-            className="rounded-lg bg-brand px-4 py-3 text-base font-semibold text-white disabled:opacity-40"
+            aria-label="Cerrar panel"
+            onClick={() => setCartOpen(false)}
+            className="absolute inset-0 bg-navy/40"
+          />
+          <aside
+            role="dialog"
+            aria-label="Tu pedido"
+            className="relative flex h-full w-full max-w-sm flex-col gap-3 overflow-y-auto bg-card p-4 shadow-xl"
           >
-            Ver pedido{total > 0 ? ` · ${formatMoney(total)}` : ""}
-          </button>
-        </>
-      )}
-
-      {step === 2 && (
-        <section className="flex flex-col gap-3 rounded-xl border border-line bg-card p-4">
-          <h2 className="font-semibold text-ink">Tu pedido</h2>
-          <ul className="flex flex-col gap-2 text-sm">
-            {cart.map((line) => {
-              const product = catalogById.get(line.productId)!;
-              return (
-                <li
-                  key={lineKey(line)}
-                  className="flex items-start justify-between gap-2 rounded-lg bg-soft p-2"
-                >
-                  <div>
-                    <p className="font-medium text-ink">
-                      {lineLabel(product.name, line.qty, line.options)}
-                    </p>
-                    <p className="text-muted">
-                      {product.price === 0 ? "Sin costo" : `${formatMoney(product.price)} c/u`}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className="font-semibold text-ink">
-                      {formatMoney(product.price * line.qty)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setCart((current) =>
-                          current.filter((l) => lineKey(l) !== lineKey(line)),
-                        )
-                      }
-                      className="text-xs font-medium text-flag underline"
+            <div className="flex items-center justify-between">
+              <h2 className="font-semibold text-ink">Tu pedido</h2>
+              <button
+                type="button"
+                onClick={() => setCartOpen(false)}
+                aria-label="Cerrar"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-soft font-semibold text-muted"
+              >
+                ✕
+              </button>
+            </div>
+            {cart.length === 0 ? (
+              <p className="text-sm text-muted">
+                Todavía no agregaste nada. Elegí productos de la carta y van a
+                aparecer acá.
+              </p>
+            ) : (
+              <ul className="flex flex-col gap-2 text-sm">
+                {cart.map((line) => {
+                  const product = catalogById.get(line.productId)!;
+                  return (
+                    <li
+                      key={lineKey(line)}
+                      className="flex items-start justify-between gap-2 rounded-lg bg-soft p-2"
                     >
-                      Quitar
-                    </button>
+                      <div className="min-w-0">
+                        <p className="font-medium text-ink">
+                          {lineLabel(product.name, line.qty, line.options)}
+                        </p>
+                        <p className="text-muted">
+                          {product.price === 0
+                            ? "Sin costo"
+                            : `${formatMoney(product.price)} c/u`}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="font-semibold text-ink">
+                          {formatMoney(product.price * line.qty)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCart((current) =>
+                              current.filter(
+                                (l) => lineKey(l) !== lineKey(line),
+                              ),
+                            )
+                          }
+                          className="text-xs font-medium text-flag underline"
+                          aria-label={`Quitar ${product.name}`}
+                        >
+                          Quitar
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <p className="mt-auto flex items-center justify-between border-t border-line pt-2 font-semibold text-ink">
+              Total a pagar
+              <span>{formatMoney(total)}</span>
+            </p>
+            {!payOpen && (
+              <button
+                type="button"
+                disabled={cart.length === 0}
+                onClick={() => setPayOpen(true)}
+                className="rounded-lg bg-brand px-4 py-3 text-base font-semibold text-white disabled:opacity-40"
+              >
+                Elegir método de pago
+              </button>
+            )}
+            {payOpen && (
+              <>
+                <fieldset className="flex flex-col gap-2">
+                  <legend className="text-sm font-medium text-ink">
+                    Cómo vas a pagar
+                  </legend>
+                  <div className="grid grid-cols-2 gap-2">
+                    {PAYMENT_METHODS.map((method) => (
+                      <label
+                        key={method.value}
+                        className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
+                          payment === method.value
+                            ? "border-brand bg-brand/10 font-semibold"
+                            : "border-line"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="payment"
+                          value={method.value}
+                          checked={payment === method.value}
+                          onChange={() => setPayment(method.value)}
+                          className="accent-brand"
+                        />
+                        {method.label}
+                      </label>
+                    ))}
                   </div>
-                </li>
-              );
-            })}
-          </ul>
-          <p className="flex items-center justify-between border-t border-line pt-2 font-semibold text-ink">
-            Total a pagar
-            <span>{formatMoney(total)}</span>
-          </p>
-          <fieldset className="flex flex-col gap-2">
-            <legend className="text-sm font-medium text-ink">
-              Cómo vas a pagar
-            </legend>
-            <div className="grid grid-cols-2 gap-2">
-              {PAYMENT_METHODS.map((method) => (
-                <label
-                  key={method.value}
-                  className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
-                    payment === method.value
-                      ? "border-brand bg-brand/10 font-semibold"
-                      : "border-line"
-                  }`}
+                </fieldset>
+                {payment === "transferencia" ? (
+                  <div className="flex flex-col gap-1 rounded-lg border border-line bg-soft p-3 text-sm">
+                    <p className="font-medium text-ink">
+                      Transferí {formatMoney(total)} a:
+                    </p>
+                    <p>
+                      Alias: <span className="font-mono font-semibold">[ALIAS]</span>
+                    </p>
+                    <p>
+                      WhatsApp: <span className="font-mono font-semibold">[TELÉFONO]</span>
+                    </p>
+                    <p className="text-xs text-muted">
+                      Mandá el comprobante por ese WhatsApp junto con el código
+                      de pedido para confirmar el pago.
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted">
+                    Pagá en el mostrador para confirmar la orden.
+                  </p>
+                )}
+                {showDeliveredNote && (
+                  <p className="text-xs text-muted">
+                    Al confirmar te queda un código: con ese código retirás el
+                    pedido cuando esté listo. Las bebidas se pueden retirar
+                    cuando quieras.
+                  </p>
+                )}
+                {error && (
+                  <p
+                    role="alert"
+                    className="rounded-lg border border-flag/30 bg-flag/10 px-3 py-2 text-sm font-medium text-flag"
+                  >
+                    {error}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  disabled={pending || cart.length === 0}
+                  onClick={submit}
+                  className="rounded-lg bg-brand px-4 py-3 text-base font-semibold text-white disabled:opacity-40"
                 >
-                  <input
-                    type="radio"
-                    name="payment"
-                    value={method.value}
-                    checked={payment === method.value}
-                    onChange={() => setPayment(method.value)}
-                    className="accent-brand"
-                  />
-                  {method.label}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          {payment === "transferencia" ? (
-            <div className="flex flex-col gap-1 rounded-lg border border-line bg-soft p-3 text-sm">
-              <p className="font-medium text-ink">
-                Transferí {formatMoney(total)} a:
-              </p>
-              <p>
-                Alias: <span className="font-mono font-semibold">[ALIAS]</span>
-              </p>
-              <p>
-                WhatsApp: <span className="font-mono font-semibold">[TELÉFONO]</span>
-              </p>
-              <p className="text-xs text-muted">
-                Mandá el comprobante por ese WhatsApp junto con el código de
-                pedido. Tu pedido empieza a prepararse cuando confirmemos el
-                pago.
-              </p>
-            </div>
-          ) : (
-            <p className="text-xs text-muted">
-              Pagá en el mostrador: al confirmar el pago, tu pedido empieza a
-              prepararse.
-            </p>
-          )}
-          {showDeliveredNote && (
-            <p className="text-xs text-muted">
-              Al confirmar te queda un código: con ese código retirás el pedido
-              cuando esté listo. Las bebidas se pueden retirar cuando quieras.
-            </p>
-          )}
-          {error && (
-            <p
-              role="alert"
-              className="rounded-lg border border-flag/30 bg-flag/10 px-3 py-2 text-sm font-medium text-flag"
-            >
-              {error}
-            </p>
-          )}
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setStep(1)}
-              className="rounded-lg border border-line bg-card px-4 py-3 text-sm font-medium"
-            >
-              Atrás
-            </button>
-            <button
-              type="button"
-              disabled={pending || cart.length === 0}
-              onClick={submit}
-              className="flex-1 rounded-lg bg-brand px-4 py-3 text-base font-semibold text-white disabled:opacity-40"
-            >
-              {pending ? "Confirmando..." : `Confirmar pedido · ${formatMoney(total)}`}
-            </button>
-          </div>
-        </section>
+                  {pending
+                    ? "Confirmando..."
+                    : `Confirmar pedido · ${formatMoney(total)}`}
+                </button>
+              </>
+            )}
+          </aside>
+        </div>
       )}
     </div>
   );
@@ -431,7 +446,6 @@ function ProductCard({
                   onClick={() => {
                     onAdd(qty, options);
                     setQty(1);
-                    onToggle();
                   }}
                   className="rounded-lg bg-navy px-4 py-2 text-sm font-semibold text-white"
                 >

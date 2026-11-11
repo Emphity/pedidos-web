@@ -35,6 +35,30 @@ function writePayments(payments: Record<string, string>) {
   }
 }
 
+function CopyValue({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        navigator.clipboard
+          .writeText(value)
+          .then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+          })
+          .catch(() => {});
+      }}
+      className="mt-1 flex w-fit items-center gap-2 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white/90 hover:bg-white/20"
+    >
+      <span className="font-mono font-semibold">{value}</span>
+      <span className={copied ? "font-semibold text-gold" : "underline"}>
+        {copied ? "Copiado ✓" : "Copiar"}
+      </span>
+    </button>
+  );
+}
+
 function CodeStatus({ state }: { state: ClientOrderState | undefined }) {
   if (!state) return null;
   if (state.paid && state.fullyReady) {
@@ -55,7 +79,7 @@ function CodeStatus({ state }: { state: ClientOrderState | undefined }) {
         {state.readyItems.length > 0 && (
           <ul className="mt-1 list-disc pl-4 text-xs text-ink">
             {state.readyItems.map((label) => (
-              <li key={label}>Listo para retirar: {label}</li>
+              <p key={label}>{label}</p>
             ))}
           </ul>
         )}
@@ -80,12 +104,32 @@ export function PedirClient({ catalog }: { catalog: CatalogItem[] }) {
     codesRef.current = codes;
   }, [codes]);
 
+  const applyStates = useCallback(
+    (current: string[], next: Record<string, ClientOrderState>) => {
+      setStates(next);
+      const alive = current.filter((code) => next[code]?.active !== false);
+      if (alive.length === current.length) return;
+      writeCodes(alive);
+      setCodes(alive);
+      const stored = readPayments();
+      if (Object.keys(stored).length > 0) {
+        const kept = Object.fromEntries(
+          Object.entries(stored).filter(([code]) => alive.includes(code)),
+        );
+        setPayments(kept);
+        writePayments(kept);
+      }
+      if (alive.length === 0) setView("form");
+    },
+    [],
+  );
+
   const syncStates = useCallback(async () => {
     const current = codesRef.current;
     if (current.length === 0) return;
     const next = await savedStateAction(current);
-    setStates(next);
-  }, []);
+    applyStates(current, next);
+  }, [applyStates]);
 
   const purge = useCallback(async () => {
     const current = codesRef.current;
@@ -94,19 +138,8 @@ export function PedirClient({ catalog }: { catalog: CatalogItem[] }) {
       return;
     }
     const next = await savedStateAction(current);
-    setStates(next);
-    const alive = current.filter((code) => next[code]?.active !== false);
-    writeCodes(alive);
-    setCodes(alive);
-    if (Object.keys(payments).length > 0) {
-      const kept = Object.fromEntries(
-        Object.entries(payments).filter(([code]) => alive.includes(code)),
-      );
-      setPayments(kept);
-      writePayments(kept);
-    }
-    if (alive.length === 0) setView("form");
-  }, [payments]);
+    applyStates(current, next);
+  }, [applyStates]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- primer hydrate: localStorage es un sistema externo
@@ -120,10 +153,11 @@ export function PedirClient({ catalog }: { catalog: CatalogItem[] }) {
   }, [purge]);
 
   useEffect(() => {
-    const id = setInterval(() => {
+    const source = new EventSource("/api/events");
+    source.onmessage = () => {
       if (document.visibilityState === "visible") void syncStates();
-    }, 5000);
-    return () => clearInterval(id);
+    };
+    return () => source.close();
   }, [syncStates]);
 
   function handlePlaced(
@@ -171,11 +205,12 @@ export function PedirClient({ catalog }: { catalog: CatalogItem[] }) {
                 {unpaidTransfer.join(", ")}
               </p>
               <p className="mt-1">
-                Transferí a <span className="font-mono font-semibold">[ALIAS]</span> y
-                mandá el comprobante por WhatsApp al{" "}
-                <span className="font-mono font-semibold">[TELÉFONO]</span> con el
-                código. Cuando confirmemos el pago, empieza la preparación.
+                Transferí y mandá el comprobante por WhatsApp con el código, entonces, confirmamos el pago.
               </p>
+              <div className="mt-2 flex flex-col items-start gap-1">
+                <CopyValue value="[ALIAS]" />
+                <CopyValue value="[TELÉFONO]" />
+              </div>
             </div>
           )}
           <p className="mt-3 text-xs text-white/80">

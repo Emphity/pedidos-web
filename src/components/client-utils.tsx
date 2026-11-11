@@ -3,17 +3,18 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
-export function AutoRefresh({ intervalMs = 5000 }: { intervalMs?: number }) {
+export function AutoRefresh() {
   const router = useRouter();
 
   useEffect(() => {
-    const id = setInterval(() => {
+    const source = new EventSource("/api/events");
+    source.onmessage = () => {
       if (document.visibilityState === "visible") {
         router.refresh();
       }
-    }, intervalMs);
-    return () => clearInterval(id);
-  }, [router, intervalMs]);
+    };
+    return () => source.close();
+  }, [router]);
 
   return null;
 }
