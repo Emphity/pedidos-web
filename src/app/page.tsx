@@ -2,10 +2,9 @@ import Link from "next/link";
 import Image from "next/image";
 
 const steps = [
-  "Ingresa nombre, sección y número de mesa",
-  "Selecciona tu degustación",
-  "Elegí si pagás en efectivo o transferencia (se paga al retirar)",
-  "Confirmá y te queda un código de retiro",
+  "Elegí tu degustación y confirmá el pedido",
+  "Pagá por transferencia (mandando el comprobante) o en el mostrador",
+  "Te avisamos acá cuando esté listo para retirar — las bebidas se retiran cuando quieras",
 ];
 
 export default function Home() {

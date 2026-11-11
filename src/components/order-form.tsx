@@ -2,15 +2,9 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { placeOrderAction, type ActionResult } from "@/app/actions";
-import { PAYMENT_METHODS, TABLE_NUMBERS, TABLE_SECTIONS } from "@/lib/config";
+import { PAYMENT_METHODS } from "@/lib/config";
 import { formatMoney, lineLabel } from "@/lib/format";
 import type { CatalogItem, CartLine } from "@/lib/types";
-
-type Prefill = {
-  customer: string;
-  tableSection: string;
-  tableNumber: string;
-};
 
 const MAX_QTY = 20;
 
@@ -42,21 +36,14 @@ function addToCart(
 
 export function OrderForm({
   catalog,
-  prefill,
   onPlaced,
   showDeliveredNote = false,
 }: {
   catalog: CatalogItem[];
-  prefill?: Prefill;
-  onPlaced?: (code: string) => void;
+  onPlaced?: (code: string, payment: "efectivo" | "transferencia") => void;
   showDeliveredNote?: boolean;
 }) {
   const [step, setStep] = useState(1);
-  const [customer, setCustomer] = useState(prefill?.customer ?? "");
-  const [tableSection, setTableSection] = useState(
-    prefill?.tableSection ?? TABLE_SECTIONS[0],
-  );
-  const [tableNumber, setTableNumber] = useState(prefill?.tableNumber ?? "");
   const [cart, setCart] = useState<CartLine[]>([]);
   const [payment, setPayment] = useState<"efectivo" | "transferencia">(
     "efectivo",
@@ -82,33 +69,27 @@ export function OrderForm({
     setError(null);
     startTransition(async () => {
       const result: ActionResult = await placeOrderAction({
-        customer,
-        tableSection,
-        tableNumber,
         payment,
         lines: cart,
       });
       if (result.ok) {
         setCart([]);
         setStep(1);
-        onPlaced?.(result.code);
+        onPlaced?.(result.code, payment);
       } else {
         setError(result.error);
       }
     });
   }
 
-  const datosValidos =
-    customer.trim().length > 0 && tableNumber.trim().length > 0;
-
   return (
     <div className="flex flex-col gap-4">
       <ol className="flex items-center gap-2 text-xs font-medium text-muted">
-        {[1, 2, 3].map((n) => (
+        {[1, 2].map((n) => (
           <li key={n} className="flex items-center gap-2 flex-1">
             <button
               type="button"
-              onClick={() => datosValidos || n === 1 ? setStep(n) : undefined}
+              onClick={() => setStep(n)}
               className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
                 step >= n
                   ? "bg-brand text-white"
@@ -121,112 +102,48 @@ export function OrderForm({
             <span
               className={`${step === n ? "text-ink" : ""} truncate`}
             >
-              {n === 1 ? "Tus datos" : n === 2 ? "La carta" : "Pago y confirmar"}
+              {n === 1 ? "La carta" : "Pago y confirmar"}
             </span>
           </li>
         ))}
       </ol>
 
       {step === 1 && (
-        <section className="flex flex-col gap-3 rounded-xl border border-line bg-card p-4">
-          <p className="text-sm text-muted">
-            Así el mozo sabe donde dejar el pedido.
-          </p>
-          <label className="text-sm font-medium text-ink">
-            Nombre
-            <input
-              type="text"
-              value={customer}
-              onChange={(e) => setCustomer(e.target.value)}
-              placeholder="Ej.: Martina"
-              maxLength={60}
-              className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-base outline-none focus:border-brand"
-            />
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="text-sm font-medium text-ink">
-              Sección
-              <select
-                value={tableSection}
-                onChange={(e) => setTableSection(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-base outline-none focus:border-brand"
-              >
-                {TABLE_SECTIONS.map((section) => (
-                  <option key={section} value={section}>
-                    {section}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-sm font-medium text-ink">
-              Mesa
-              <select
-                value={tableNumber}
-                onChange={(e) => setTableNumber(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-line px-3 py-2 text-base outline-none focus:border-brand"
-              >
-                <option value="" disabled>
-                  Nro.
-                </option>
-                {TABLE_NUMBERS.map((number) => (
-                  <option key={number} value={number}>
-                    {number}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+        <>
+          <CatalogSection
+            title="Comidas"
+            items={catalog.filter((p) => p.category === "comida")}
+            openProductId={openProductId}
+            setOpenProductId={setOpenProductId}
+            onAdd={(product, qty, options) => {
+              setCart((current) =>
+                addToCart(current, product.id, qty, options, product.stock),
+              );
+            }}
+          />
+          <CatalogSection
+            title="Bebidas"
+            items={catalog.filter((p) => p.category === "bebida")}
+            openProductId={openProductId}
+            setOpenProductId={setOpenProductId}
+            onAdd={(product, qty, options) => {
+              setCart((current) =>
+                addToCart(current, product.id, qty, options, product.stock),
+              );
+            }}
+          />
           <button
             type="button"
-            disabled={!datosValidos}
+            disabled={cart.length === 0}
             onClick={() => setStep(2)}
             className="rounded-lg bg-brand px-4 py-3 text-base font-semibold text-white disabled:opacity-40"
           >
-            Ir a la carta
+            Ver pedido{total > 0 ? ` · ${formatMoney(total)}` : ""}
           </button>
-        </section>
-      )}
-
-      {step === 2 && (
-        <>
-          <section className="flex flex-col gap-3">
-            {catalog.map((product) => (
-              <ProductCard
-                key={product.id}
-                product={product}
-                open={openProductId === product.id}
-                onToggle={() =>
-                  setOpenProductId((open) => (open === product.id ? null : product.id))
-                }
-                onAdd={(qty, options) => {
-                  setCart((current) =>
-                    addToCart(current, product.id, qty, options, product.stock),
-                  );
-                }}
-              />
-            ))}
-          </section>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setStep(1)}
-              className="rounded-lg border border-line bg-card px-4 py-3 text-sm font-medium"
-            >
-              Atrás
-            </button>
-            <button
-              type="button"
-              disabled={cart.length === 0}
-              onClick={() => setStep(3)}
-              className="flex-1 rounded-lg bg-brand px-4 py-3 text-base font-semibold text-white disabled:opacity-40"
-            >
-              Ver pedido{total > 0 ? ` · ${formatMoney(total)}` : ""}
-            </button>
-          </div>
         </>
       )}
 
-      {step === 3 && (
+      {step === 2 && (
         <section className="flex flex-col gap-3 rounded-xl border border-line bg-card p-4">
           <h2 className="font-semibold text-ink">Tu pedido</h2>
           <ul className="flex flex-col gap-2 text-sm">
@@ -242,7 +159,7 @@ export function OrderForm({
                       {lineLabel(product.name, line.qty, line.options)}
                     </p>
                     <p className="text-muted">
-                      {formatMoney(product.price)} c/u
+                      {product.price === 0 ? "Sin costo" : `${formatMoney(product.price)} c/u`}
                     </p>
                   </div>
                   <div className="flex items-center gap-3">
@@ -266,7 +183,7 @@ export function OrderForm({
             })}
           </ul>
           <p className="flex items-center justify-between border-t border-line pt-2 font-semibold text-ink">
-            Total a pagar al retirar
+            Total a pagar
             <span>{formatMoney(total)}</span>
           </p>
           <fieldset className="flex flex-col gap-2">
@@ -296,10 +213,33 @@ export function OrderForm({
               ))}
             </div>
           </fieldset>
+          {payment === "transferencia" ? (
+            <div className="flex flex-col gap-1 rounded-lg border border-line bg-soft p-3 text-sm">
+              <p className="font-medium text-ink">
+                Transferí {formatMoney(total)} a:
+              </p>
+              <p>
+                Alias: <span className="font-mono font-semibold">[ALIAS]</span>
+              </p>
+              <p>
+                WhatsApp: <span className="font-mono font-semibold">[TELÉFONO]</span>
+              </p>
+              <p className="text-xs text-muted">
+                Mandá el comprobante por ese WhatsApp junto con el código de
+                pedido. Tu pedido empieza a prepararse cuando confirmemos el
+                pago.
+              </p>
+            </div>
+          ) : (
+            <p className="text-xs text-muted">
+              Pagá en el mostrador: al confirmar el pago, tu pedido empieza a
+              prepararse.
+            </p>
+          )}
           {showDeliveredNote && (
             <p className="text-xs text-muted">
-              El pago se hace retirando el pedido: el mozo cobra al entregarlo.
-              Con código en mano buscás tu pedido en la mesa del retiro.
+              Al confirmar te queda un código: con ese código retirás el pedido
+              cuando esté listo. Las bebidas se pueden retirar cuando quieras.
             </p>
           )}
           {error && (
@@ -313,7 +253,7 @@ export function OrderForm({
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={() => setStep(2)}
+              onClick={() => setStep(1)}
               className="rounded-lg border border-line bg-card px-4 py-3 text-sm font-medium"
             >
               Atrás
@@ -331,6 +271,48 @@ export function OrderForm({
       )}
     </div>
   );
+}
+
+function CatalogSection({
+  title,
+  items,
+  openProductId,
+  setOpenProductId,
+  onAdd,
+}: {
+  title: string;
+  items: CatalogItem[];
+  openProductId: number | null;
+  setOpenProductId: (id: number | null) => void;
+  onAdd: (
+    product: CatalogItem,
+    qty: number,
+    options: Record<string, boolean>,
+  ) => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <section className="flex flex-col gap-3">
+      <h2 className="text-sm font-bold uppercase tracking-widest text-muted">
+        {title}
+      </h2>
+      {items.map((product) => (
+        <ProductCard
+          key={product.id}
+          product={product}
+          open={openProductId === product.id}
+          onToggle={() =>
+            setOpenProductId(openProductId === product.id ? null : product.id)
+          }
+          onAdd={(qty, options) => onAdd(product, qty, options)}
+        />
+      ))}
+    </section>
+  );
+}
+
+function priceLabel(price: number): string {
+  return price === 0 ? "Sin costo" : formatMoney(price);
 }
 
 function ProductCard({
@@ -371,7 +353,7 @@ function ProductCard({
           <p className="text-sm text-muted">{product.description}</p>
         </div>
         <span className="shrink-0 font-semibold text-ink">
-          {formatMoney(product.price)}
+          {priceLabel(product.price)}
         </span>
       </div>
 

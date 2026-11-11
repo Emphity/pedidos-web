@@ -4,15 +4,14 @@ import { z } from "zod";
 import { db } from "./db";
 import { orders, orderItems, products } from "./schema";
 import { randomCode } from "./codes";
-import { TABLE_NUMBERS, TABLE_SECTIONS } from "./config";
-import type { PanelItem, PanelOrder } from "./types";
+import { lineLabel } from "./format";
+import type {
+  ClientOrderState,
+  PanelItem,
+  PanelOrder,
+} from "./types";
 
 export const placeOrderSchema = z.object({
-  customer: z.string().trim().min(1, "Ingresá tu nombre").max(60),
-  tableSection: z.enum(TABLE_SECTIONS),
-  tableNumber: z.enum(TABLE_NUMBERS, {
-    message: "Elegí el número de mesa",
-  }),
   payment: z.enum(["efectivo", "transferencia"]),
   lines: z
     .array(
@@ -94,10 +93,7 @@ export function createOrder(input: PlaceOrderInput): PlacedOrder {
       .insert(orders)
       .values({
         code,
-        customer: input.customer,
-        tableSection: input.tableSection,
-          tableNumber: input.tableNumber,
-          payment: input.payment,
+        payment: input.payment,
       })
       .returning()
       .get();
@@ -115,8 +111,10 @@ export function createOrder(input: PlaceOrderInput): PlacedOrder {
             orderId: inserted.id,
             productId: line.productId,
             productName: product.name,
+            category: product.category,
             unitPrice: product.price,
             qty: line.qty,
+            ready: product.category === "bebida",
             options,
           };
         }),
@@ -136,14 +134,21 @@ export function listCatalog() {
 }
 
 export function listPanelOrders(): {
-  pending: PanelOrder[];
+  unpaid: PanelOrder[];
+  preparing: PanelOrder[];
+  ready: PanelOrder[];
   delivered: PanelOrder[];
   cancelled: PanelOrder[];
 } {
+  const buckets = {
+    unpaid: [] as PanelOrder[],
+    preparing: [] as PanelOrder[],
+    ready: [] as PanelOrder[],
+    delivered: [] as PanelOrder[],
+    cancelled: [] as PanelOrder[],
+  };
   const allOrders = db.select().from(orders).all();
-  if (allOrders.length === 0) {
-    return { pending: [], delivered: [], cancelled: [] };
-  }
+  if (allOrders.length === 0) return buckets;
   const allItems = db.select().from(orderItems).all();
 
   const itemsByOrder = new Map<number, PanelItem[]>();
@@ -152,17 +157,16 @@ export function listPanelOrders(): {
     list.push({
       id: item.id,
       productName: item.productName,
+      category: item.category,
       unitPrice: item.unitPrice,
       qty: item.qty,
+      ready: item.ready,
       deliveredQty: item.deliveredQty,
       options: item.options ?? {},
     });
     itemsByOrder.set(item.orderId, list);
   }
 
-  const pending: PanelOrder[] = [];
-  const delivered: PanelOrder[] = [];
-  const cancelled: PanelOrder[] = [];
   for (const order of allOrders) {
     const items = itemsByOrder.get(order.id) ?? [];
     const totalOrdered = items.reduce((sum, i) => sum + i.qty * i.unitPrice, 0);
@@ -170,24 +174,76 @@ export function listPanelOrders(): {
       (sum, i) => sum + i.deliveredQty * i.unitPrice,
       0,
     );
+    const comidaItems = items.filter((i) => i.category === "comida");
+    const fullyReady = comidaItems.every((i) => i.ready);
     const panel: PanelOrder = {
       id: order.id,
       code: order.code,
-      customer: order.customer,
-      tableSection: order.tableSection,
-      tableNumber: order.tableNumber,
       payment: order.payment,
+      paid: order.paid,
       cancelled: order.cancelled,
       items,
       totalOrdered,
       totalDelivered,
       fullyDelivered: totalOrdered > 0 && totalDelivered === totalOrdered,
+      fullyReady,
     };
-    if (order.cancelled) cancelled.push(panel);
-    else if (panel.fullyDelivered) delivered.push(panel);
-    else pending.push(panel);
+    if (order.cancelled) buckets.cancelled.push(panel);
+    else if (panel.fullyDelivered) buckets.delivered.push(panel);
+    else if (!order.paid) buckets.unpaid.push(panel);
+    else if (!fullyReady) buckets.preparing.push(panel);
+    else buckets.ready.push(panel);
   }
-  return { pending, delivered, cancelled };
+  return buckets;
+}
+
+export function confirmPayment(orderId: number): void {
+  db.transaction((runningTx) => {
+    const order = runningTx
+      .select()
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .get();
+    if (!order) throw new Error("Pedido inexistente");
+    if (order.cancelled) throw new Error("El pedido fue cancelado");
+    if (order.paid) return;
+    runningTx
+      .update(orders)
+      .set({ paid: true })
+      .where(eq(orders.id, orderId))
+      .run();
+  });
+}
+
+export function markItemReady(itemId: number): void {
+  db.transaction((runningTx) => {
+    const item = runningTx
+      .select()
+      .from(orderItems)
+      .where(eq(orderItems.id, itemId))
+      .get();
+    if (!item) throw new Error("Ítem inexistente");
+    if (item.category !== "comida") {
+      throw new Error("Las bebidas no pasan por la cocina");
+    }
+    if (item.ready) return;
+    const order = runningTx
+      .select()
+      .from(orders)
+      .where(eq(orders.id, item.orderId))
+      .get();
+    if (!order || order.cancelled) {
+      throw new Error("El pedido fue cancelado");
+    }
+    if (!order.paid) {
+      throw new Error("El pedido todavía no está pagado");
+    }
+    runningTx
+      .update(orderItems)
+      .set({ ready: true })
+      .where(eq(orderItems.id, itemId))
+      .run();
+  });
 }
 
 export function deliverUnit(itemId: number): void {
@@ -205,6 +261,9 @@ export function deliverUnit(itemId: number): void {
       .get();
     if (!order || order.cancelled) {
       throw new Error("El pedido fue cancelado");
+    }
+    if (!order.paid) {
+      throw new Error("El pedido todavía no está pagado");
     }
     if (item.deliveredQty >= item.qty) {
       throw new Error("La línea ya está completa");
@@ -226,6 +285,7 @@ export function deliverWholeOrder(orderId: number): void {
       .get();
     if (!order) throw new Error("Pedido inexistente");
     if (order.cancelled) throw new Error("El pedido ya está cancelado");
+    if (!order.paid) throw new Error("El pedido todavía no está pagado");
     runningTx
       .update(orderItems)
       .set({ deliveredQty: sql`${orderItems.qty}` })
@@ -280,11 +340,13 @@ export function cancelOrder(orderId: number): void {
   });
 }
 
-export function getActiveCodeStates(codes: string[]): Record<string, boolean> {
+export function getOrderStates(
+  codes: string[],
+): Record<string, ClientOrderState> {
   const clean = codes
     .map((code) => code.trim().toUpperCase())
     .filter((code) => /^[A-Z0-9]{1,10}$/.test(code));
-  const result: Record<string, boolean> = {};
+  const result: Record<string, ClientOrderState> = {};
   if (clean.length === 0) return result;
 
   const rows = db
@@ -293,17 +355,37 @@ export function getActiveCodeStates(codes: string[]): Record<string, boolean> {
     .where(inArray(orders.code, clean))
     .all();
   for (const order of rows) {
-    const totals = db
-      .select({
-        qty: sql<number>`coalesce(sum(${orderItems.qty}), 0)`,
-        delivered: sql<number>`coalesce(sum(${orderItems.deliveredQty}), 0)`,
-      })
+    const items = db
+      .select()
       .from(orderItems)
       .where(eq(orderItems.orderId, order.id))
-      .get();
-    const fullyDelivered =
-      (totals?.qty ?? 0) > 0 && totals?.delivered === totals?.qty;
-    result[order.code] = !order.cancelled && !fullyDelivered;
+      .all();
+
+    const readyItems: string[] = [];
+    const preparingItems: string[] = [];
+    let fullyReady = true;
+    for (const item of items) {
+      const remaining = item.qty - item.deliveredQty;
+      if (remaining <= 0) continue;
+      const label = lineLabel(item.productName, remaining, item.options ?? {});
+      if (item.category === "comida" && !item.ready) {
+        fullyReady = false;
+        preparingItems.push(label);
+      } else {
+        readyItems.push(label);
+      }
+    }
+
+    const totalQty = items.reduce((sum, i) => sum + i.qty, 0);
+    const totalDelivered = items.reduce((sum, i) => sum + i.deliveredQty, 0);
+    const fullyDelivered = totalQty > 0 && totalDelivered === totalQty;
+    result[order.code] = {
+      active: !order.cancelled && !fullyDelivered,
+      paid: order.paid,
+      fullyReady,
+      readyItems,
+      preparingItems,
+    };
   }
   return result;
 }

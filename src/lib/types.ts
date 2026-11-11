@@ -3,6 +3,7 @@ export type CatalogItem = {
   name: string;
   description: string;
   price: number;
+  category: string;
   toppings: string[];
   stock: number;
   available: boolean;
@@ -17,8 +18,10 @@ export type CartLine = {
 export type PanelItem = {
   id: number;
   productName: string;
+  category: string;
   unitPrice: number;
   qty: number;
+  ready: boolean;
   deliveredQty: number;
   options: Record<string, boolean>;
 };
@@ -26,15 +29,22 @@ export type PanelItem = {
 export type PanelOrder = {
   id: number;
   code: string;
-  customer: string;
-  tableSection: string;
-  tableNumber: string;
   payment: string;
+  paid: boolean;
   cancelled: boolean;
   items: PanelItem[];
   totalOrdered: number;
   totalDelivered: number;
   fullyDelivered: boolean;
+  fullyReady: boolean;
+};
+
+export type ClientOrderState = {
+  active: boolean;
+  paid: boolean;
+  fullyReady: boolean;
+  readyItems: string[];
+  preparingItems: string[];
 };
 
 export type PlacesModule = typeof import("@/lib/orders");

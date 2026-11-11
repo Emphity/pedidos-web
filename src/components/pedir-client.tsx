@@ -4,16 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { savedStateAction } from "@/app/actions";
 import { readLocal } from "@/components/client-utils";
 import { OrderForm } from "@/components/order-form";
-import { TABLE_NUMBERS, TABLE_SECTIONS } from "@/lib/config";
-import type { CatalogItem } from "@/lib/types";
+import type { CatalogItem, ClientOrderState } from "@/lib/types";
 
 const CODES_KEY = "pedidos:codes";
-
-type Contacto = {
-  customer: string;
-  tableSection: string;
-  tableNumber: string;
-};
+const PAYMENTS_KEY = "pedidos:payments";
 
 function readCodes(): string[] {
   const raw = readLocal<string[]>(CODES_KEY, []);
@@ -28,41 +22,57 @@ function writeCodes(codes: string[]) {
   }
 }
 
-function readContacto(): Contacto {
-  const raw = readLocal<Contacto>(CODES_KEY.replace("codes", "contacto"), {
-    customer: "",
-    tableSection: "",
-    tableNumber: "",
-  });
-  return {
-    customer: typeof raw.customer === "string" ? raw.customer : "",
-    tableSection: (TABLE_SECTIONS as readonly string[]).includes(raw.tableSection)
-      ? raw.tableSection
-      : "",
-    tableNumber: (TABLE_NUMBERS as readonly string[]).includes(raw.tableNumber)
-      ? raw.tableNumber
-      : "",
-  };
+function readPayments(): Record<string, string> {
+  const raw = readLocal<Record<string, string>>(PAYMENTS_KEY, {});
+  return raw && typeof raw === "object" ? raw : {};
 }
 
-function writeContacto(c: Contacto) {
+function writePayments(payments: Record<string, string>) {
   try {
-    window.localStorage.setItem(
-      CODES_KEY.replace("codes", "contacto"),
-      JSON.stringify(c),
-    );
+    window.localStorage.setItem(PAYMENTS_KEY, JSON.stringify(payments));
   } catch {
     // modo privado: no persiste, no rompe
   }
 }
 
+function CodeStatus({ state }: { state: ClientOrderState | undefined }) {
+  if (!state) return null;
+  if (state.paid && state.fullyReady) {
+    return (
+      <p className="mt-1 text-sm font-semibold text-flag">
+        ¡Listo! Podés venir a retirarlo
+      </p>
+    );
+  }
+  if (state.paid) {
+    return (
+      <>
+        <p className="mt-1 text-sm font-semibold text-ink">
+          {state.readyItems.length > 0
+            ? "En preparación, pero ya podés retirar parte del pedido"
+            : "En preparación"}
+        </p>
+        {state.readyItems.length > 0 && (
+          <ul className="mt-1 list-disc pl-4 text-xs text-ink">
+            {state.readyItems.map((label) => (
+              <li key={label}>Listo para retirar: {label}</li>
+            ))}
+          </ul>
+        )}
+      </>
+    );
+  }
+  return (
+    <p className="mt-1 text-sm font-medium text-muted">
+      Esperando el pago
+    </p>
+  );
+}
+
 export function PedirClient({ catalog }: { catalog: CatalogItem[] }) {
   const [codes, setCodes] = useState<string[]>([]);
-  const [contacto, setContacto] = useState<Contacto>({
-    customer: "",
-    tableSection: "",
-    tableNumber: "",
-  });
+  const [payments, setPayments] = useState<Record<string, string>>({});
+  const [states, setStates] = useState<Record<string, ClientOrderState>>({});
   const [view, setView] = useState<"codes" | "form">("form");
   const [mounted, setMounted] = useState(false);
   const codesRef = useRef<string[]>([]);
@@ -70,13 +80,11 @@ export function PedirClient({ catalog }: { catalog: CatalogItem[] }) {
     codesRef.current = codes;
   }, [codes]);
 
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- primer hydrate: localStorage es un sistema externo
-    setCodes(readCodes());
-     
-    setContacto(readContacto());
-     
-    setMounted(true);
+  const syncStates = useCallback(async () => {
+    const current = codesRef.current;
+    if (current.length === 0) return;
+    const next = await savedStateAction(current);
+    setStates(next);
   }, []);
 
   const purge = useCallback(async () => {
@@ -85,11 +93,26 @@ export function PedirClient({ catalog }: { catalog: CatalogItem[] }) {
       setView("form");
       return;
     }
-    const states = await savedStateAction(current);
-    const next = current.filter((code) => states[code] !== false);
-    writeCodes(next);
-    setCodes(next);
-    if (next.length === 0) setView("form");
+    const next = await savedStateAction(current);
+    setStates(next);
+    const alive = current.filter((code) => next[code]?.active !== false);
+    writeCodes(alive);
+    setCodes(alive);
+    if (Object.keys(payments).length > 0) {
+      const kept = Object.fromEntries(
+        Object.entries(payments).filter(([code]) => alive.includes(code)),
+      );
+      setPayments(kept);
+      writePayments(kept);
+    }
+    if (alive.length === 0) setView("form");
+  }, [payments]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- primer hydrate: localStorage es un sistema externo
+    setCodes(readCodes());
+    setPayments(readPayments());
+    setMounted(true);
   }, []);
 
   useEffect(() => {
@@ -98,21 +121,29 @@ export function PedirClient({ catalog }: { catalog: CatalogItem[] }) {
 
   useEffect(() => {
     const id = setInterval(() => {
-      if (document.visibilityState === "visible") void purge();
+      if (document.visibilityState === "visible") void syncStates();
     }, 5000);
     return () => clearInterval(id);
-  }, [purge]);
+  }, [syncStates]);
 
-  function handlePlaced(code: string) {
+  function handlePlaced(
+    code: string,
+    payment: "efectivo" | "transferencia",
+  ) {
     const next = [...codesRef.current.filter((c) => c !== code), code];
     writeCodes(next);
     setCodes(next);
-    writeContacto(contacto);
+    const nextPayments = { ...readPayments(), [code]: payment };
+    writePayments(nextPayments);
+    setPayments(nextPayments);
     setView("codes");
   }
 
   const visibleCodes = mounted ? codes : [];
   const showForm = mounted && (view === "form" || visibleCodes.length === 0);
+  const unpaidTransfer = visibleCodes.filter(
+    (code) => payments[code] === "transferencia" && states[code] && !states[code].paid,
+  );
 
   return (
     <div className="mx-auto w-full max-w-md px-4 py-6">
@@ -121,20 +152,35 @@ export function PedirClient({ catalog }: { catalog: CatalogItem[] }) {
           <h2 className="text-sm font-semibold uppercase tracking-wide text-gold">
             {visibleCodes.length > 1 ? "Códigos de retiro" : "Código de retiro"}
           </h2>
-          <div className="mt-2 flex flex-wrap gap-2">
+          <div className="mt-2 flex flex-col gap-2">
             {visibleCodes.map((code) => (
-              <span
-                key={code}
-                className="rounded-lg bg-gold px-3 py-1.5 font-mono text-xl font-bold tracking-widest text-navy"
-              >
-                {code}
-              </span>
+              <div key={code} className="flex items-center justify-between gap-2">
+                <span className="rounded-lg bg-gold px-3 py-1.5 font-mono text-xl font-bold tracking-widest text-navy">
+                  {code}
+                </span>
+                <div className="text-right text-xs text-white/80">
+                  <CodeStatus state={states[code]} />
+                </div>
+              </div>
             ))}
           </div>
+          {unpaidTransfer.length > 0 && (
+            <div className="mt-3 rounded-lg bg-white/10 p-3 text-xs text-white/90">
+              <p className="font-semibold text-gold">
+                Falta el pago de {unpaidTransfer.length > 1 ? "estos pedidos" : "este pedido"}:{" "}
+                {unpaidTransfer.join(", ")}
+              </p>
+              <p className="mt-1">
+                Transferí a <span className="font-mono font-semibold">[ALIAS]</span> y
+                mandá el comprobante por WhatsApp al{" "}
+                <span className="font-mono font-semibold">[TELÉFONO]</span> con el
+                código. Cuando confirmemos el pago, empieza la preparación.
+              </p>
+            </div>
+          )}
           <p className="mt-3 text-xs text-white/80">
-            Tené a mano el código: al retirar el pedido, el mozo lo
-            confirma con vos. Cuando el pedido sea entregado, este código deja
-            de mostrarse.
+            Las bebidas se retiran en el puesto de bebidas cuando quieras. La
+            comida te avisamos acá mismo cuando esté lista.
           </p>
           <button
             type="button"
@@ -149,11 +195,6 @@ export function PedirClient({ catalog }: { catalog: CatalogItem[] }) {
       {showForm && (
         <OrderForm
           catalog={catalog}
-          prefill={
-            contacto.customer
-              ? { customer: contacto.customer, tableSection: contacto.tableSection, tableNumber: contacto.tableNumber }
-              : undefined
-          }
           onPlaced={handlePlaced}
           showDeliveredNote
         />

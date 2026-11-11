@@ -2,6 +2,7 @@
 
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
+import type { ClientOrderState } from "@/lib/types";
 import {
   checkPin,
   endStaffSession,
@@ -15,7 +16,9 @@ import {
   deliverUnit,
   deliverWholeOrder,
   cancelOrder,
-  getActiveCodeStates,
+  confirmPayment,
+  markItemReady,
+  getOrderStates,
 } from "@/lib/orders";
 
 export type ActionResult =
@@ -60,13 +63,13 @@ export async function placeOrderAction(
 
 export async function savedStateAction(
   codes: unknown,
-): Promise<Record<string, boolean>> {
+): Promise<Record<string, ClientOrderState>> {
   try {
     if (!(await rateLimit(await clientKey("state"), 120, 60_000))) {
       return {};
     }
     if (!Array.isArray(codes)) return {};
-    return getActiveCodeStates(codes.map(String));
+    return getOrderStates(codes.map(String));
   } catch {
     return {};
   }
@@ -137,6 +140,36 @@ export async function cancelOrderAction(orderId: number): Promise<ActionResult> 
       return { ok: false, error: "Sesión vencida, ingresá de nuevo" };
     }
     cancelOrder(orderId);
+    revalidatePath("/mozo");
+    return { ok: true, code: "" };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function confirmPaymentAction(
+  orderId: number,
+): Promise<ActionResult> {
+  try {
+    if (!(await assertStaff())) {
+      return { ok: false, error: "Sesión vencida, ingresá de nuevo" };
+    }
+    confirmPayment(orderId);
+    revalidatePath("/mozo");
+    return { ok: true, code: "" };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function markItemReadyAction(
+  itemId: number,
+): Promise<ActionResult> {
+  try {
+    if (!(await assertStaff())) {
+      return { ok: false, error: "Sesión vencida, ingresá de nuevo" };
+    }
+    markItemReady(itemId);
     revalidatePath("/mozo");
     return { ok: true, code: "" };
   } catch (error) {
