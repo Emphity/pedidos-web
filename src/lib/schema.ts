@@ -39,6 +39,7 @@ export const orderItems = sqliteTable("order_items", {
   unitPrice: integer("unit_price").notNull(),
   qty: integer("qty").notNull(),
   ready: integer("ready", { mode: "boolean" }).notNull().default(false),
+  started: integer("started", { mode: "boolean" }).notNull().default(false),
   deliveredQty: integer("delivered_qty").notNull().default(0),
   options: text("options", { mode: "json" })
     .$type<Record<string, boolean>>()

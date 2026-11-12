@@ -18,6 +18,7 @@ import {
   deliverWholeOrder,
   cancelOrder,
   confirmPayment,
+  startItemPreparing,
   markItemReady,
   getOrderStates,
 } from "@/lib/orders";
@@ -160,6 +161,22 @@ export async function confirmPaymentAction(
       return { ok: false, error: "Sesión vencida, ingresá de nuevo" };
     }
     confirmPayment(orderId);
+    revalidatePath("/mozo");
+    publish();
+    return { ok: true, code: "" };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function startItemPreparingAction(
+  itemId: number,
+): Promise<ActionResult> {
+  try {
+    if (!(await assertStaff())) {
+      return { ok: false, error: "Sesión vencida, ingresá de nuevo" };
+    }
+    startItemPreparing(itemId);
     revalidatePath("/mozo");
     publish();
     return { ok: true, code: "" };

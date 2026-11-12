@@ -36,3 +36,22 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans), system-ui, sans-serif;
 }
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 12px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+/* El centrado va acá (translate(-50%)) y NO en una clase -translate-x-1/2:
+   Tailwind v4 usa la propiedad `translate`, que se suma a `transform`
+   y duplicaba el desplazamiento durante la animación. */
+.animate-toast-in {
+  transform: translate(-50%, 0);
+  animation: toast-in 0.25s ease-out;
+}

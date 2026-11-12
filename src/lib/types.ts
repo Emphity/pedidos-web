@@ -22,6 +22,7 @@ export type PanelItem = {
   unitPrice: number;
   qty: number;
   ready: boolean;
+  started: boolean;
   deliveredQty: number;
   options: Record<string, boolean>;
 };
@@ -42,6 +43,7 @@ export type PanelOrder = {
 export type ClientOrderState = {
   active: boolean;
   paid: boolean;
+  started: boolean;
   fullyReady: boolean;
   readyItems: string[];
   preparingItems: string[];

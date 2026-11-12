@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { placeOrderAction, type ActionResult } from "@/app/actions";
 import { PAYMENT_METHODS } from "@/lib/config";
 import { formatMoney, lineLabel } from "@/lib/format";
@@ -51,7 +51,21 @@ export function OrderForm({
   const [openProductId, setOpenProductId] = useState<number | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pending, startTransition] = useTransition();
+
+  useEffect(() => {
+    return () => {
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+    };
+  }, []);
+
+  function showToast(message: string) {
+    setToast(message);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 2500);
+  }
 
   const catalogById = useMemo(
     () => new Map(catalog.map((p) => [p.id, p])),
@@ -65,6 +79,22 @@ export function OrderForm({
       }, 0),
     [cart, catalogById],
   );
+
+  function updateLineQty(key: string, delta: number) {
+    setCart((current) => {
+      const line = current.find((l) => lineKey(l) === key);
+      if (!line) return current;
+      const stock = catalogById.get(line.productId)?.stock ?? 0;
+      const nextQty = Math.min(Math.max(0, line.qty + delta), MAX_QTY, stock);
+      if (nextQty === line.qty) return current;
+      if (nextQty === 0) {
+        return current.filter((l) => lineKey(l) !== key);
+      }
+      return current.map((l) =>
+        lineKey(l) === key ? { ...l, qty: nextQty } : l,
+      );
+    });
+  }
 
   function submit() {
     setError(null);
@@ -95,6 +125,11 @@ export function OrderForm({
           setCart((current) =>
             addToCart(current, product.id, qty, options, product.stock),
           );
+          showToast(
+            qty > 1
+              ? `Agregaste ${qty} × ${product.name}`
+              : `Agregaste ${product.name}`,
+          );
         }}
       />
       <CatalogSection
@@ -105,6 +140,11 @@ export function OrderForm({
         onAdd={(product, qty, options) => {
           setCart((current) =>
             addToCart(current, product.id, qty, options, product.stock),
+          );
+          showToast(
+            qty > 1
+              ? `Agregaste ${qty} × ${product.name}`
+              : `Agregaste ${product.name}`,
           );
         }}
       />
@@ -117,6 +157,19 @@ export function OrderForm({
       >
         Ver pedido{total > 0 ? ` · ${formatMoney(total)}` : ""}
       </button>
+
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="animate-toast-in fixed bottom-20 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full bg-navy px-4 py-2 text-sm font-semibold text-white shadow-lg"
+        >
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-gold text-[11px] font-bold text-navy">
+            ✓
+          </span>
+          <span className="min-w-0 truncate">{toast}</span>
+        </div>
+      )}
 
       {cartOpen && (
         <div className="fixed inset-0 z-50 flex justify-end">
@@ -166,24 +219,38 @@ export function OrderForm({
                             : `${formatMoney(product.price)} c/u`}
                         </p>
                       </div>
-                      <div className="flex shrink-0 items-center gap-2">
+                      <div className="flex shrink-0 flex-col items-end gap-1">
                         <span className="font-semibold text-ink">
                           {formatMoney(product.price * line.qty)}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCart((current) =>
-                              current.filter(
-                                (l) => lineKey(l) !== lineKey(line),
-                              ),
-                            )
-                          }
-                          className="text-xs font-medium text-flag underline"
-                          aria-label={`Quitar ${product.name}`}
-                        >
-                          Quitar
-                        </button>
+                        <div className="flex items-center gap-1 rounded-lg border border-line">
+                          <button
+                            type="button"
+                            onClick={() => updateLineQty(lineKey(line), -1)}
+                            className="h-7 w-7 rounded-md text-base font-semibold text-ink hover:bg-soft"
+                            aria-label={`Quitar una unidad de ${product.name}`}
+                          >
+                            −
+                          </button>
+                          <span
+                            className="w-5 text-center text-sm font-semibold text-ink"
+                            aria-label={`Cantidad de ${product.name}`}
+                          >
+                            {line.qty}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => updateLineQty(lineKey(line), 1)}
+                            disabled={
+                              line.qty >=
+                              Math.min(MAX_QTY, product.stock)
+                            }
+                            className="h-7 w-7 rounded-md text-base font-semibold text-ink hover:bg-soft disabled:opacity-40"
+                            aria-label={`Agregar una unidad más de ${product.name}`}
+                          >
+                            +
+                          </button>
+                        </div>
                       </div>
                     </li>
                   );

@@ -135,6 +135,7 @@ export function listCatalog() {
 
 export function listPanelOrders(): {
   unpaid: PanelOrder[];
+  waiting: PanelOrder[];
   preparing: PanelOrder[];
   ready: PanelOrder[];
   delivered: PanelOrder[];
@@ -142,6 +143,7 @@ export function listPanelOrders(): {
 } {
   const buckets = {
     unpaid: [] as PanelOrder[],
+    waiting: [] as PanelOrder[],
     preparing: [] as PanelOrder[],
     ready: [] as PanelOrder[],
     delivered: [] as PanelOrder[],
@@ -161,6 +163,7 @@ export function listPanelOrders(): {
       unitPrice: item.unitPrice,
       qty: item.qty,
       ready: item.ready,
+      started: item.started,
       deliveredQty: item.deliveredQty,
       options: item.options ?? {},
     });
@@ -176,6 +179,7 @@ export function listPanelOrders(): {
     );
     const comidaItems = items.filter((i) => i.category === "comida");
     const fullyReady = comidaItems.every((i) => i.ready);
+    const anyStarted = comidaItems.some((i) => i.started);
     const panel: PanelOrder = {
       id: order.id,
       code: order.code,
@@ -188,9 +192,13 @@ export function listPanelOrders(): {
       fullyDelivered: totalOrdered > 0 && totalDelivered === totalOrdered,
       fullyReady,
     };
+    // Por cobrar → En espera → En preparación → Para retirar → Entregado.
+    // Se arranca a preparar línea por línea; sin líneas de comida (solo
+    // bebidas) el pedido pasa directo a Para retirar cuando está pagado.
     if (order.cancelled) buckets.cancelled.push(panel);
     else if (panel.fullyDelivered) buckets.delivered.push(panel);
     else if (!order.paid) buckets.unpaid.push(panel);
+    else if (!fullyReady && !anyStarted) buckets.waiting.push(panel);
     else if (!fullyReady) buckets.preparing.push(panel);
     else buckets.ready.push(panel);
   }
@@ -215,6 +223,40 @@ export function confirmPayment(orderId: number): void {
   });
 }
 
+export function startItemPreparing(itemId: number): void {
+  db.transaction((runningTx) => {
+    const item = runningTx
+      .select()
+      .from(orderItems)
+      .where(eq(orderItems.id, itemId))
+      .get();
+    if (!item) throw new Error("Ítem inexistente");
+    if (item.category !== "comida") {
+      throw new Error("Las bebidas no pasan por la cocina");
+    }
+    if (item.ready) {
+      throw new Error("El ítem ya está listo");
+    }
+    if (item.started) return;
+    const order = runningTx
+      .select()
+      .from(orders)
+      .where(eq(orders.id, item.orderId))
+      .get();
+    if (!order || order.cancelled) {
+      throw new Error("El pedido fue cancelado");
+    }
+    if (!order.paid) {
+      throw new Error("Confirmá el pago antes de empezar a preparar");
+    }
+    runningTx
+      .update(orderItems)
+      .set({ started: true })
+      .where(eq(orderItems.id, itemId))
+      .run();
+  });
+}
+
 export function markItemReady(itemId: number): void {
   db.transaction((runningTx) => {
     const item = runningTx
@@ -227,6 +269,9 @@ export function markItemReady(itemId: number): void {
       throw new Error("Las bebidas no pasan por la cocina");
     }
     if (item.ready) return;
+    if (!item.started) {
+      throw new Error("El ítem todavía no empezó a prepararse");
+    }
     const order = runningTx
       .select()
       .from(orders)
@@ -364,12 +409,14 @@ export function getOrderStates(
     const readyItems: string[] = [];
     const preparingItems: string[] = [];
     let fullyReady = true;
+    let started = false;
     for (const item of items) {
       const remaining = item.qty - item.deliveredQty;
       if (remaining <= 0) continue;
       const label = lineLabel(item.productName, remaining, item.options ?? {});
       if (item.category === "comida" && !item.ready) {
         fullyReady = false;
+        if (item.started) started = true;
         preparingItems.push(label);
       } else {
         readyItems.push(label);
@@ -382,6 +429,7 @@ export function getOrderStates(
     result[order.code] = {
       active: !order.cancelled && !fullyDelivered,
       paid: order.paid,
+      started,
       fullyReady,
       readyItems,
       preparingItems,
@@ -394,6 +442,7 @@ export function getOrderStates(
       result[code] = {
         active: false,
         paid: false,
+        started: false,
         fullyReady: false,
         readyItems: [],
         preparingItems: [],

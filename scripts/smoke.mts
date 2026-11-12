@@ -20,6 +20,7 @@ const {
   deliverWholeOrder,
   cancelOrder,
   confirmPayment,
+  startItemPreparing,
   markItemReady,
   getOrderStates,
   placeOrderSchema,
@@ -102,23 +103,46 @@ try {
 }
 expect("10. entregar sin pago falla", failed);
 
-// 4. confirmar pago
+// 4. no se puede empezar a preparar sin pago; el pago solo confirma, no avanza el estado
+let buckets = listPanelOrders();
+expect("11a. pedido sin pagar está en Por cobrar", buckets.unpaid.some((o) => o.code === code));
+const firstComida = db
+  .select()
+  .from(orderItems)
+  .all()
+  .find((i) => i.orderId === orderId && i.category === "comida")!;
+let failedStart = false;
+try {
+  startItemPreparing(firstComida.id);
+} catch {
+  failedStart = true;
+}
+expect("11b. empezar a preparar sin pago falla", failedStart);
+
 confirmPayment(orderId);
 state = getOrderStates([code])[code];
-expect("11. pago confirmado", state.paid === true);
+expect("11c. pago confirmado, sin empezar a preparar", state.paid === true && state.started === false);
+buckets = listPanelOrders();
+expect("12. pedido pagado sigue en En espera", buckets.waiting.some((o) => o.code === code));
+expect("13. el pedido registra los vasos como línea", buckets.waiting.find((o) => o.code === code)!.items.some((i) => i.productName === "Vaso" && i.qty === 2));
 
-// 5. panel: en preparación
-let buckets = listPanelOrders();
-expect("12. pedido pagado está en Preparando", buckets.preparing.some((o) => o.code === code));
-expect("13. el pedido registra los vasos como línea", buckets.preparing.find((o) => o.code === code)!.items.some((i) => i.productName === "Vaso" && i.qty === 2));
+// 5. empezar a preparar una línea
+startItemPreparing(firstComida.id);
+state = getOrderStates([code])[code];
+expect("13a. la línea empezó a prepararse", state.started === true);
+buckets = listPanelOrders();
+expect("13b. pedido pasa a Preparando", buckets.preparing.some((o) => o.code === code));
 
-// 6. marcar comida lista
+// 6. marcar comida lista (cada línea se arranca antes de marcarse lista)
 const comidaItems = db
   .select()
   .from(orderItems)
   .all()
   .filter((i) => i.orderId === orderId && i.category === "comida");
-for (const item of comidaItems) markItemReady(item.id);
+for (const item of comidaItems) {
+  startItemPreparing(item.id);
+  markItemReady(item.id);
+}
 state = getOrderStates([code])[code];
 expect("14. todo listo tras marcar la comida", state.fullyReady === true);
 
@@ -152,6 +176,7 @@ expect(
   "19. panel: el cancelado está solo en Cancelados",
   buckets.cancelled.some((o) => o.code === second.result.code) &&
     !buckets.unpaid.some((o) => o.code === second.result.code) &&
+    !buckets.waiting.some((o) => o.code === second.result.code) &&
     buckets.cancelled[0].cancelled === true,
 );
 stocks = db.select().from(products).all();
@@ -174,7 +199,7 @@ const bad = tryOrder({
 });
 expect("23. validación rechaza entrada inválida", !bad.ok);
 
-// 12. bebida sola: lista apenas pagada
+// 12. bebida sola: los ítems nacen listos y el pedido va directo a Para retirar al pagarse
 const soloBebida = tryOrder({
   payment: "efectivo",
   lines: [{ productId: coca.id, qty: 1, options: {} }],
@@ -182,7 +207,8 @@ const soloBebida = tryOrder({
 if (!soloBebida.ok) process.exit(1);
 confirmPayment(soloBebida.result.id);
 const soloState = getOrderStates([soloBebida.result.code])[soloBebida.result.code];
-expect("24. pedido de solo bebidas está listo tras el pago", soloState.fullyReady === true && soloState.readyItems.length === 1);
+expect("24. pedido de solo bebidas tiene los ítems listos", soloState.fullyReady === true && soloState.readyItems.length === 1);
+expect("24b. pedido de solo bebidas pasa a Para retirar tras el pago", listPanelOrders().ready.some((o) => o.code === soloBebida.result.code));
 
 const allOrders = db.select().from(orders).all();
 expect("25. hay 3 pedidos totales", allOrders.length === 3);

@@ -39,6 +39,7 @@ function openDb() {
       unit_price INTEGER NOT NULL,
       qty INTEGER NOT NULL,
       ready INTEGER NOT NULL DEFAULT 0,
+      started INTEGER NOT NULL DEFAULT 0,
       delivered_qty INTEGER NOT NULL DEFAULT 0,
       options TEXT NOT NULL DEFAULT '{}'
     );
@@ -46,12 +47,16 @@ function openDb() {
   const orderColumns = sqlite
     .pragma("table_info(orders)") as Array<{ name: string }>;
   const hasLegacyColumns = orderColumns.some((column) =>
-    ["source", "table_number", "customer", "cups"].includes(column.name),
+    ["source", "table_number", "customer", "cups", "started"].includes(
+      column.name,
+    ),
   );
   if (hasLegacyColumns) {
-    // migración: quitar las columnas source, table_section/table_number y
-    // customer (rebuild, SQLite no las puede soltar directamente por el CHECK
-    // legacy). Con FKs pausadas porque order_items referencia a orders.
+    // migración: quitar las columnas source, table_section/table_number,
+    // customer y started (rebuild, SQLite no las puede soltar directamente
+    // por el CHECK legacy). Con FKs pausadas porque order_items referencia
+    // a orders.
+    const paidColumn = orderColumns.some((c) => c.name === "paid") ? "paid," : "";
     sqlite.pragma("foreign_keys = OFF");
     sqlite.exec(`
       BEGIN;
@@ -62,8 +67,8 @@ function openDb() {
         paid INTEGER NOT NULL DEFAULT 0,
         cancelled INTEGER NOT NULL DEFAULT 0
       );
-      INSERT INTO orders_mig (id, code, payment, cancelled)
-        SELECT id, code, payment, cancelled FROM orders;
+      INSERT INTO orders_mig (id, code, payment, ${paidColumn}cancelled)
+        SELECT id, code, payment, ${paidColumn}cancelled FROM orders;
       DROP TABLE orders;
       ALTER TABLE orders_mig RENAME TO orders;
       COMMIT;
@@ -81,13 +86,18 @@ function openDb() {
       name: string;
     }>;
     if (!columns.some((c) => c.name === column)) {
-      sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      try {
+        sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      } catch {
+        // otro proceso pudo agregarla en simultáneo: es la misma migración
+      }
     }
   };
   addColumn("orders", "paid", "INTEGER NOT NULL DEFAULT 0");
   addColumn("products", "category", "TEXT NOT NULL DEFAULT 'comida'");
   addColumn("order_items", "category", "TEXT NOT NULL DEFAULT 'comida'");
   addColumn("order_items", "ready", "INTEGER NOT NULL DEFAULT 0");
+  addColumn("order_items", "started", "INTEGER NOT NULL DEFAULT 0");
   return sqlite;
 }
 

@@ -17,7 +17,8 @@ export default async function MozoPage() {
     return <PinLogin showHint={!process.env.STAFF_PIN} />;
   }
 
-  const { unpaid, preparing, ready, delivered, cancelled } = listPanelOrders();
+  const { unpaid, waiting, preparing, ready, delivered, cancelled } =
+    listPanelOrders();
   const catalog = listCatalog();
 
   return (
@@ -53,6 +54,7 @@ export default async function MozoPage() {
       </header>
       <Panel
         unpaid={unpaid}
+        waiting={waiting}
         preparing={preparing}
         ready={ready}
         delivered={delivered}

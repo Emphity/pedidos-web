@@ -7,24 +7,53 @@ import {
   deliverUnitAction,
   deliverWholeOrderAction,
   markItemReadyAction,
+  startItemPreparingAction,
   type ActionResult,
 } from "@/app/actions";
 import { formatMoney, lineLabel } from "@/lib/format";
 import type { PanelOrder, PanelItem, CatalogItem } from "@/lib/types";
 import { OrderForm } from "@/components/order-form";
 
-type Tab = "unpaid" | "preparing" | "ready" | "delivered" | "cancelled";
+type Tab =
+  | "unpaid"
+  | "waiting"
+  | "preparing"
+  | "ready"
+  | "delivered"
+  | "cancelled";
 
 const TAB_LABELS: Record<Tab, string> = {
   unpaid: "Por cobrar",
+  waiting: "En espera",
   preparing: "Preparando",
   ready: "Para retirar",
   delivered: "Entregados",
   cancelled: "Cancelados",
 };
 
+// en En espera, Preparando y Para retirar no se muestran precios
+const SHOW_PRICES: Record<Tab, boolean> = {
+  unpaid: true,
+  waiting: false,
+  preparing: false,
+  ready: false,
+  delivered: true,
+  cancelled: true,
+};
+
+// ni el método de pago (solo importa al cobrar o después de entregar)
+const SHOW_PAYMENT: Record<Tab, boolean> = {
+  unpaid: true,
+  waiting: false,
+  preparing: false,
+  ready: false,
+  delivered: true,
+  cancelled: true,
+};
+
 export function Panel({
   unpaid,
+  waiting,
   preparing,
   ready,
   delivered,
@@ -32,6 +61,7 @@ export function Panel({
   catalog,
 }: {
   unpaid: PanelOrder[];
+  waiting: PanelOrder[];
   preparing: PanelOrder[];
   ready: PanelOrder[];
   delivered: PanelOrder[];
@@ -45,6 +75,7 @@ export function Panel({
 
   const lists: Record<Tab, PanelOrder[]> = {
     unpaid,
+    waiting,
     preparing,
     ready,
     delivered,
@@ -52,6 +83,7 @@ export function Panel({
   };
   const count = {
     unpaid: unpaid.length,
+    waiting: waiting.length,
     preparing: preparing.length,
     ready: ready.length,
     delivered: delivered.length,
@@ -63,7 +95,7 @@ export function Panel({
     if (!q) return lists[tab];
     return lists[tab].filter((o) => o.code.toLowerCase().includes(q));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, tab, unpaid, preparing, ready, delivered, cancelled]);
+  }, [query, tab, unpaid, waiting, preparing, ready, delivered, cancelled]);
 
   function runAction(action: () => Promise<ActionResult>) {
     setError(null);
@@ -85,7 +117,7 @@ export function Panel({
         />
       </div>
 
-      <div className="mb-4 grid grid-cols-5 gap-1.5 text-[11px] font-semibold">
+      <div className="mb-4 grid grid-cols-6 gap-1.5 text-[11px] font-semibold">
         {(Object.keys(lists) as Tab[]).map((key) => (
           <button
             key={key}
@@ -114,8 +146,10 @@ export function Panel({
       {orders.length === 0 ? (
         <p className="rounded-xl border border-dashed border-line bg-card p-6 text-center text-sm text-muted">
           {tab === "unpaid"
-            ? "Sin pedidos esperando pago."
-            : tab === "preparing"
+            ? "Sin pedidos por cobrar."
+            : tab === "waiting"
+              ? "Sin pedidos en espera."
+              : tab === "preparing"
               ? "Nada en preparación."
               : tab === "ready"
                 ? "Ningún pedido listo para retirar."
@@ -131,6 +165,9 @@ export function Panel({
                 disabled={pendingAction}
                 onConfirmPayment={() =>
                   runAction(() => confirmPaymentAction(order.id))
+                }
+                onStartItem={(itemId) =>
+                  runAction(() => startItemPreparingAction(itemId))
                 }
                 onMarkReady={(itemId) => runAction(() => markItemReadyAction(itemId))}
                 onDeliverUnit={(itemId) =>
@@ -161,6 +198,7 @@ function OrderCard({
   tab,
   disabled,
   onConfirmPayment,
+  onStartItem,
   onMarkReady,
   onDeliverUnit,
   onDeliverWhole,
@@ -170,6 +208,7 @@ function OrderCard({
   tab: Tab;
   disabled: boolean;
   onConfirmPayment: () => void;
+  onStartItem: (itemId: number) => void;
   onMarkReady: (itemId: number) => void;
   onDeliverUnit: (itemId: number) => void;
   onDeliverWhole: () => void;
@@ -177,6 +216,12 @@ function OrderCard({
 }) {
   const remaining = order.totalOrdered - order.totalDelivered;
   const isPending = !order.cancelled && !order.fullyDelivered && remaining > 0;
+  const showPrices = SHOW_PRICES[tab];
+  const showPayment = SHOW_PAYMENT[tab];
+  const remainingUnits = order.items.reduce(
+    (sum, item) => sum + (item.qty - item.deliveredQty),
+    0,
+  );
 
   const pendingFirstItems = [...order.items].sort(
     (a, b) => Number(b.qty - b.deliveredQty > 0) - Number(a.qty - a.deliveredQty > 0),
@@ -195,7 +240,7 @@ function OrderCard({
   function confirmDeliverWhole() {
     if (
       window.confirm(
-        `Pedido ${order.code}\n\n¿Entregás todo lo que queda (${formatMoney(remaining)})?`,
+        `Pedido ${order.code}\n\n¿Entregás todo lo que queda (${remainingUnits} unidad${remainingUnits === 1 ? "" : "es"})?`,
       )
     ) {
       onDeliverWhole();
@@ -219,45 +264,56 @@ function OrderCard({
           <span className="rounded-lg bg-navy px-2 py-1 font-mono text-lg font-bold tracking-widest text-gold">
             {order.code}
           </span>
-          <span className="ml-2 rounded bg-soft px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-muted">
-            {order.payment}
-          </span>
+          {showPayment && (
+            <span className="ml-2 rounded bg-soft px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-muted">
+              {order.payment}
+            </span>
+          )}
           <h3 className="mt-1 text-sm font-semibold text-ink">
             {tab === "unpaid"
-              ? "Esperando pago"
-              : tab === "preparing"
-                ? "En preparación"
-                : tab === "ready"
-                  ? "Listo para retirar"
-                  : tab === "delivered"
-                    ? "Entregado"
-                    : "Cancelado"}
+              ? "Por cobrar"
+              : tab === "waiting"
+                ? "En espera"
+                : tab === "preparing"
+                  ? "En preparación"
+                  : tab === "ready"
+                    ? "Listo para retirar"
+                    : tab === "delivered"
+                      ? "Entregado"
+                      : "Cancelado"}
           </h3>
-          <p className="text-xs text-muted">
-            Total: {formatMoney(order.totalOrdered)}
-          </p>
+          {showPrices && (
+            <p className="text-xs text-muted">
+              Total: {formatMoney(order.totalOrdered)}
+            </p>
+          )}
         </div>
-        <div className="text-right text-sm">
-          <p className="font-semibold text-ink">
-            Entregado {formatMoney(order.totalDelivered)} de{" "}
-            {formatMoney(order.totalOrdered)}
-          </p>
-        </div>
+        {showPrices && tab !== "unpaid" && (
+          <div className="text-right text-sm">
+            <p className="font-semibold text-ink">
+              Entregado {formatMoney(order.totalDelivered)} de{" "}
+              {formatMoney(order.totalOrdered)}
+            </p>
+          </div>
+        )}
       </header>
 
-      <ul className="mt-3 flex flex-col divide-y divide-line">
-        {pendingFirstItems.map((item) => (
-          <ItemRow
-            key={item.id}
-            item={item}
-            order={order}
-            tab={tab}
-            disabled={disabled}
-            onMarkReady={onMarkReady}
-            onDeliverUnit={onDeliverUnit}
-          />
-        ))}
-      </ul>
+      {tab !== "unpaid" && (
+        <ul className="mt-3 flex flex-col divide-y divide-line">
+          {pendingFirstItems.map((item) => (
+            <ItemRow
+              key={item.id}
+              item={item}
+              order={order}
+              tab={tab}
+              disabled={disabled}
+              onStartItem={onStartItem}
+              onMarkReady={onMarkReady}
+              onDeliverUnit={onDeliverUnit}
+            />
+          ))}
+        </ul>
+      )}
 
       {tab === "unpaid" && (
         <footer className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">
@@ -269,6 +325,19 @@ function OrderCard({
           >
             Confirmar pago
           </button>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={confirmCancel}
+            className="rounded-lg border border-flag/40 px-4 py-2 text-sm font-semibold text-flag disabled:opacity-40"
+          >
+            Cancelar
+          </button>
+        </footer>
+      )}
+
+      {tab === "waiting" && (
+        <footer className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">
           <button
             type="button"
             disabled={disabled}
@@ -314,6 +383,7 @@ function ItemRow({
   order,
   tab,
   disabled,
+  onStartItem,
   onMarkReady,
   onDeliverUnit,
 }: {
@@ -321,10 +391,12 @@ function ItemRow({
   order: PanelOrder;
   tab: Tab;
   disabled: boolean;
+  onStartItem: (itemId: number) => void;
   onMarkReady: (itemId: number) => void;
   onDeliverUnit: (itemId: number) => void;
 }) {
   const left = item.qty - item.deliveredQty;
+  const showPrices = SHOW_PRICES[tab];
   const canDeliver =
     !order.cancelled && left > 0 && (tab === "ready" || (tab === "preparing" && item.ready));
 
@@ -340,23 +412,50 @@ function ItemRow({
           )}
           {item.category === "comida" &&
             tab !== "unpaid" &&
+            tab !== "waiting" &&
             (item.ready ? (
               <span className="ml-2 rounded bg-brand px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
                 Listo
               </span>
-            ) : (
+            ) : item.started ? (
               <span className="ml-2 rounded bg-gold px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-navy">
                 Preparando
+              </span>
+            ) : (
+              <span className="ml-2 rounded bg-soft px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-muted">
+                Pendiente
               </span>
             ))}
         </p>
         <p className="text-xs text-muted">
-          {item.deliveredQty}/{item.qty} entregadas ·{" "}
-          {formatMoney(item.deliveredQty * item.unitPrice)} cobradas
+          {showPrices ? (
+            <>
+              {item.deliveredQty}/{item.qty} entregadas ·{" "}
+              {formatMoney(item.deliveredQty * item.unitPrice)} cobradas
+            </>
+          ) : item.deliveredQty === item.qty ? (
+            "Entregadas"
+          ) : (
+            `${item.qty} unidad${item.qty === 1 ? "" : "es"}`
+          )}
         </p>
       </div>
+      {tab === "waiting" &&
+        item.category === "comida" &&
+        !item.started &&
+        !order.cancelled && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => onStartItem(item.id)}
+            className="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
+          >
+            Empezar a preparar
+          </button>
+        )}
       {tab === "preparing" &&
         item.category === "comida" &&
+        item.started &&
         !item.ready &&
         !order.cancelled && (
           <button

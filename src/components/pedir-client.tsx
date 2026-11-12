@@ -68,7 +68,7 @@ function CodeStatus({ state }: { state: ClientOrderState | undefined }) {
       </p>
     );
   }
-  if (state.paid) {
+  if (state.started) {
     return (
       <>
         <p className="mt-1 text-sm font-semibold text-ink">
@@ -86,9 +86,16 @@ function CodeStatus({ state }: { state: ClientOrderState | undefined }) {
       </>
     );
   }
+  if (state.paid) {
+    return (
+      <p className="mt-1 text-sm font-semibold text-ink">
+        Pago confirmado · En espera
+      </p>
+    );
+  }
   return (
     <p className="mt-1 text-sm font-medium text-muted">
-      Esperando el pago
+      En espera
     </p>
   );
 }
