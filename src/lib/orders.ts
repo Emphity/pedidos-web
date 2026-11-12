@@ -8,6 +8,7 @@ import { lineLabel } from "./format";
 import type {
   ClientOrderState,
   PanelItem,
+  PanelLine,
   PanelOrder,
 } from "./types";
 
@@ -158,6 +159,7 @@ export function listPanelOrders(): {
     const list = itemsByOrder.get(item.orderId) ?? [];
     list.push({
       id: item.id,
+      orderId: item.orderId,
       productName: item.productName,
       category: item.category,
       unitPrice: item.unitPrice,
@@ -202,6 +204,63 @@ export function listPanelOrders(): {
     else if (!fullyReady) buckets.preparing.push(panel);
     else buckets.ready.push(panel);
   }
+  return buckets;
+}
+
+export function listPanelLines(): {
+  waiting: PanelLine[];
+  preparing: PanelLine[];
+  ready: PanelLine[];
+} {
+  const buckets = {
+    waiting: [] as PanelLine[],
+    preparing: [] as PanelLine[],
+    ready: [] as PanelLine[],
+  };
+
+  const allOrders = db.select().from(orders).all();
+  if (allOrders.length === 0) return buckets;
+  const allItems = db.select().from(orderItems).all();
+
+  // Crear mapa de orderId -> code
+  const orderCodes = new Map<number, string>();
+  for (const order of allOrders) {
+    orderCodes.set(order.id, order.code);
+  }
+
+  // Solo considerar pedidos pagados, no cancelados y no completamente entregados
+  const paidOrders = allOrders.filter((o) => o.paid && !o.cancelled);
+  const paidOrderIds = new Set(paidOrders.map((o) => o.id));
+
+  for (const item of allItems) {
+    if (!paidOrderIds.has(item.orderId)) continue;
+    if (item.deliveredQty >= item.qty) continue;
+
+    const line: PanelLine = {
+      id: item.id,
+      orderId: item.orderId,
+      orderCode: orderCodes.get(item.orderId) ?? "",
+      productName: item.productName,
+      category: item.category,
+      qty: item.qty,
+      ready: item.ready,
+      started: item.started,
+      deliveredQty: item.deliveredQty,
+      options: item.options ?? {},
+    };
+
+    // Las bebidas van directo a "Listo" (no pasan por cocina)
+    if (item.category === "bebida") {
+      buckets.ready.push(line);
+    } else if (item.ready) {
+      buckets.ready.push(line);
+    } else if (item.started) {
+      buckets.preparing.push(line);
+    } else {
+      buckets.waiting.push(line);
+    }
+  }
+
   return buckets;
 }
 

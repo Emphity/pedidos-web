@@ -25,13 +25,14 @@ const {
   getOrderStates,
   placeOrderSchema,
   listPanelOrders,
+  listPanelLines,
 } = await import("../src/lib/orders");
 
 const MENU = [
-  { name: "Pancho clásico", description: "", price: 1800, category: "comida" as const, toppings: ["mayonesa", "mostaza"], stock: 5, available: true },
-  { name: "Empanada carne", description: "", price: 1500, category: "comida" as const, toppings: [], stock: 10, available: true },
+  { name: "Pancho clásico", description: "", price: 1800, category: "comida" as const, toppings: ["mayonesa", "mostaza"], stock: 20, available: true },
+  { name: "Empanada carne", description: "", price: 1500, category: "comida" as const, toppings: [], stock: 20, available: true },
   { name: "Empanada pollo", description: "", price: 1500, category: "comida" as const, toppings: [], stock: 0, available: true },
-  { name: "Coca-Cola 500cc", description: "", price: 1500, category: "bebida" as const, toppings: [], stock: 10, available: true },
+  { name: "Coca-Cola 500cc", description: "", price: 1500, category: "bebida" as const, toppings: [], stock: 20, available: true },
   { name: "Vaso", description: "", price: 0, category: "bebida" as const, toppings: [], stock: 9999, available: true },
 ];
 
@@ -74,9 +75,9 @@ if (!placed.ok) process.exit(1);
 const { code, id: orderId } = placed.result;
 
 let stocks = db.select().from(products).all();
-expect("2. stock de panchos baja de 5 a 2", stocks.find((p) => p.id === pancho.id)!.stock === 2);
-expect("3. stock de empanadas baja de 10 a 6", stocks.find((p) => p.id === carne.id)!.stock === 6);
-expect("4. stock de coca baja de 10 a 9", stocks.find((p) => p.id === coca.id)!.stock === 9);
+expect("2. stock de panchos baja de 20 a 17", stocks.find((p) => p.id === pancho.id)!.stock === 17);
+expect("3. stock de empanadas baja de 20 a 16", stocks.find((p) => p.id === carne.id)!.stock === 16);
+expect("4. stock de coca baja de 20 a 19", stocks.find((p) => p.id === coca.id)!.stock === 19);
 expect("4b. stock de vasos baja de 9999 a 9997", stocks.find((p) => p.id === vaso.id)!.stock === 9997);
 
 // 2. estado inicial: activo, sin pagar, no listo
@@ -180,7 +181,7 @@ expect(
     buckets.cancelled[0].cancelled === true,
 );
 stocks = db.select().from(products).all();
-expect("20. cancelar reintegra las 4 empanadas", stocks.find((p) => p.id === carne.id)!.stock === 6);
+expect("20. cancelar reintegra las 4 empanadas", stocks.find((p) => p.id === carne.id)!.stock === 16);
 expect("21. pedido cancelado inactivo", getOrderStates([second.result.code])[second.result.code].active === false);
 
 // 10. no se puede cancelar algo ya entregado
@@ -210,8 +211,58 @@ const soloState = getOrderStates([soloBebida.result.code])[soloBebida.result.cod
 expect("24. pedido de solo bebidas tiene los ítems listos", soloState.fullyReady === true && soloState.readyItems.length === 1);
 expect("24b. pedido de solo bebidas pasa a Para retirar tras el pago", listPanelOrders().ready.some((o) => o.code === soloBebida.result.code));
 
+// 13. kanban por productos
+// Primero verificamos el estado antes de crear nuevos pedidos
+// (el pedido original ya fue entregado en tests anteriores)
+const order2 = tryOrder({
+  payment: "efectivo",
+  lines: [
+    { productId: pancho.id, qty: 2, options: {} },
+    { productId: carne.id, qty: 1, options: {} },
+  ],
+});
+if (!order2.ok) process.exit(1);
+confirmPayment(order2.result.id);
+
+const order3 = tryOrder({
+  payment: "transferencia",
+  lines: [{ productId: pancho.id, qty: 3, options: {} }],
+});
+if (!order3.ok) process.exit(1);
+confirmPayment(order3.result.id);
+
+const kanban1 = listPanelLines();
+expect("25a. kanban: panchos en espera (2 líneas)", kanban1.waiting.filter((l) => l.productName === "Pancho clásico").length === 2);
+expect("25b. kanban: empanadas en espera (1 línea)", kanban1.waiting.filter((l) => l.productName === "Empanada carne").length === 1);
+expect("25c. kanban: no hay líneas de comida preparando aún", kanban1.preparing.length === 0);
+expect("25d. kanban: solo hay bebidas listas (no comida)", kanban1.ready.every((l) => l.category === "bebida"));
+
+// Empezar a preparar panchos
+const panchoItem = db.select().from(orderItems).all().find(
+  (i) => i.orderId === order2.result.id && i.productName === "Pancho clásico"
+)!;
+startItemPreparing(panchoItem.id);
+
+const kanban2 = listPanelLines();
+expect("25e. kanban: 1 línea de panchos pasa a preparando", kanban2.preparing.some((l) => l.productName === "Pancho clásico"));
+expect("25f. kanban: empanadas siguen en espera", kanban2.waiting.some((l) => l.productName === "Empanada carne"));
+
+// Marcar panchos del order2 como listos y empezar+marcar los del order3
+markItemReady(panchoItem.id);
+const panchoItem2 = db.select().from(orderItems).all().find(
+  (i) => i.orderId === order3.result.id && i.productName === "Pancho clásico"
+)!;
+startItemPreparing(panchoItem2.id);
+markItemReady(panchoItem2.id);
+
+const kanban3 = listPanelLines();
+expect("25g. kanban: 2 líneas de panchos listas", kanban3.ready.filter((l) => l.productName === "Pancho clásico").length === 2);
+
+// Verificar que las bebidas aparecen en "Listo"
+expect("25h. kanban: las bebidas aparecen en Listo", kanban3.ready.some((l) => l.category === "bebida" && l.productName === "Coca-Cola 500cc"));
+
 const allOrders = db.select().from(orders).all();
-expect("25. hay 3 pedidos totales", allOrders.length === 3);
+expect("26. hay 5 pedidos totales", allOrders.length === 5);
 
 for (const suffix of ["", "-wal", "-shm"]) {
   try {

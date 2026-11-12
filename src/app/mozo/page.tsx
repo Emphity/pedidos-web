@@ -2,7 +2,11 @@ import Image from "next/image";
 import { AutoRefresh } from "@/components/client-utils";
 import { PinLogin } from "@/components/pin-login";
 import { Panel } from "@/components/panel";
-import { listCatalog, listPanelOrders } from "@/lib/orders";
+import {
+  listCatalog,
+  listPanelOrders,
+  listPanelLines,
+} from "@/lib/orders";
 import { isStaff } from "@/lib/session";
 import { logoutAction } from "@/app/actions";
 
@@ -17,12 +21,12 @@ export default async function MozoPage() {
     return <PinLogin showHint={!process.env.STAFF_PIN} />;
   }
 
-  const { unpaid, waiting, preparing, ready, delivered, cancelled } =
-    listPanelOrders();
+  const { unpaid, delivered, cancelled } = listPanelOrders();
+  const lines = listPanelLines();
   const catalog = listCatalog();
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 pb-16 pt-6">
+    <div className="mx-auto w-full max-w-6xl px-4 pb-16 pt-6">
       <AutoRefresh />
       <header className="mb-4 flex items-center justify-between gap-2">
         <div className="flex items-center gap-3">
@@ -54,9 +58,7 @@ export default async function MozoPage() {
       </header>
       <Panel
         unpaid={unpaid}
-        waiting={waiting}
-        preparing={preparing}
-        ready={ready}
+        lines={lines}
         delivered={delivered}
         cancelled={cancelled}
         catalog={catalog}

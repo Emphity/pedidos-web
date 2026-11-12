@@ -17,6 +17,7 @@ export type CartLine = {
 
 export type PanelItem = {
   id: number;
+  orderId: number;
   productName: string;
   category: string;
   unitPrice: number;
@@ -38,6 +39,19 @@ export type PanelOrder = {
   totalDelivered: number;
   fullyDelivered: boolean;
   fullyReady: boolean;
+};
+
+export type PanelLine = {
+  id: number;
+  orderId: number;
+  orderCode: string;
+  productName: string;
+  category: string;
+  qty: number;
+  ready: boolean;
+  started: boolean;
+  deliveredQty: number;
+  options: Record<string, boolean>;
 };
 
 export type ClientOrderState = {
