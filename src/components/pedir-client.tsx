@@ -104,60 +104,70 @@ export function PedirClient({ catalog }: { catalog: CatalogItem[] }) {
   const [codes, setCodes] = useState<string[]>([]);
   const [payments, setPayments] = useState<Record<string, string>>({});
   const [states, setStates] = useState<Record<string, ClientOrderState>>({});
-  const [view, setView] = useState<"codes" | "form">("form");
+  const [view, setView] = useState<"codes" | "form">(() => {
+    if (typeof window !== "undefined") {
+      const stored = readCodes();
+      return stored.length > 0 ? "codes" : "form";
+    }
+    return "form";
+  });
   const [mounted, setMounted] = useState(false);
   const codesRef = useRef<string[]>([]);
   useEffect(() => {
     codesRef.current = codes;
   }, [codes]);
 
-  const applyStates = useCallback(
-    (current: string[], next: Record<string, ClientOrderState>) => {
-      setStates(next);
-      const alive = current.filter((code) => next[code]?.active !== false);
-      if (alive.length === current.length) return;
-      writeCodes(alive);
-      setCodes(alive);
-      const stored = readPayments();
-      if (Object.keys(stored).length > 0) {
-        const kept = Object.fromEntries(
-          Object.entries(stored).filter(([code]) => alive.includes(code)),
-        );
-        setPayments(kept);
-        writePayments(kept);
-      }
-      if (alive.length === 0) setView("form");
-    },
-    [],
-  );
-
   const syncStates = useCallback(async () => {
     const current = codesRef.current;
     if (current.length === 0) return;
     const next = await savedStateAction(current);
-    applyStates(current, next);
-  }, [applyStates]);
-
-  const purge = useCallback(async () => {
-    const current = codesRef.current;
-    if (current.length === 0) {
-      setView("form");
-      return;
+    setStates(next);
+    // Solo purgar si algún pedido ya no está activo
+    const alive = current.filter((code) => next[code]?.active !== false);
+    if (alive.length < current.length) {
+      writeCodes(alive);
+      setCodes(alive);
+      codesRef.current = alive;
+      const stored = readPayments();
+      const kept = Object.fromEntries(
+        Object.entries(stored).filter(([code]) => alive.includes(code)),
+      );
+      setPayments(kept);
+      writePayments(kept);
+      if (alive.length === 0) setView("form");
     }
-    const next = await savedStateAction(current);
-    applyStates(current, next);
-  }, [applyStates]);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- primer hydrate: localStorage es un sistema externo
-    setCodes(readCodes());
-    setPayments(readPayments());
-    setMounted(true);
   }, []);
 
   useEffect(() => {
-    void purge();
-  }, [purge]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- primer hydrate: localStorage es un sistema externo
+    const storedCodes = readCodes();
+    const storedPayments = readPayments();
+    setCodes(storedCodes);
+    setPayments(storedPayments);
+    codesRef.current = storedCodes;
+    
+    // Si hay códigos guardados, mostrar la vista de códigos
+    if (storedCodes.length > 0) {
+      setView("codes");
+      savedStateAction(storedCodes).then((nextStates) => {
+        setStates(nextStates);
+        // Solo purgar si algún pedido ya no está activo
+        const alive = storedCodes.filter((code) => nextStates[code]?.active !== false);
+        if (alive.length < storedCodes.length) {
+          writeCodes(alive);
+          setCodes(alive);
+          codesRef.current = alive;
+          const kept = Object.fromEntries(
+            Object.entries(storedPayments).filter(([code]) => alive.includes(code)),
+          );
+          setPayments(kept);
+          writePayments(kept);
+        }
+      });
+    }
+    
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     const source = new EventSource("/api/events");

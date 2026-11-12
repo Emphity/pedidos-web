@@ -44,6 +44,12 @@ function fail(error: unknown): { ok: false; error: string } {
   return { ok: false, error: "Algo salió mal, probá de nuevo" };
 }
 
+// Revalida todas las vistas del staff (panel y confirmación de pagos).
+function revalidateStaffViews() {
+  revalidatePath("/mozo");
+  revalidatePath("/mozo/pagos");
+}
+
 export async function placeOrderAction(
   input: unknown,
 ): Promise<ActionResult> {
@@ -56,7 +62,7 @@ export async function placeOrderAction(
       return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
     }
     const placed = createOrder(parsed.data);
-    revalidatePath("/mozo");
+    revalidateStaffViews();
     publish();
     return { ok: true, code: placed.code };
   } catch (error) {
@@ -94,13 +100,13 @@ export async function loginAction(
     return { error: "No se pudo validar el PIN" };
   }
   await startStaffSession();
-  revalidatePath("/mozo");
+  revalidateStaffViews();
   return {};
 }
 
 export async function logoutAction(): Promise<void> {
   await endStaffSession();
-  revalidatePath("/mozo");
+  revalidateStaffViews();
 }
 
 async function assertStaff(): Promise<boolean> {
@@ -115,7 +121,7 @@ export async function deliverUnitAction(itemId: number): Promise<ActionResult> {
       return { ok: false, error: "Sesión vencida, ingresá de nuevo" };
     }
     deliverUnit(itemId);
-    revalidatePath("/mozo");
+    revalidateStaffViews();
     publish();
     return { ok: true, code: "" };
   } catch (error) {
@@ -131,7 +137,7 @@ export async function deliverWholeOrderAction(
       return { ok: false, error: "Sesión vencida, ingresá de nuevo" };
     }
     deliverWholeOrder(orderId);
-    revalidatePath("/mozo");
+    revalidateStaffViews();
     publish();
     return { ok: true, code: "" };
   } catch (error) {
@@ -145,7 +151,7 @@ export async function cancelOrderAction(orderId: number): Promise<ActionResult> 
       return { ok: false, error: "Sesión vencida, ingresá de nuevo" };
     }
     cancelOrder(orderId);
-    revalidatePath("/mozo");
+    revalidateStaffViews();
     publish();
     return { ok: true, code: "" };
   } catch (error) {
@@ -161,7 +167,7 @@ export async function confirmPaymentAction(
       return { ok: false, error: "Sesión vencida, ingresá de nuevo" };
     }
     confirmPayment(orderId);
-    revalidatePath("/mozo");
+    revalidateStaffViews();
     publish();
     return { ok: true, code: "" };
   } catch (error) {
@@ -177,7 +183,7 @@ export async function startItemPreparingAction(
       return { ok: false, error: "Sesión vencida, ingresá de nuevo" };
     }
     startItemPreparing(itemId);
-    revalidatePath("/mozo");
+    revalidateStaffViews();
     publish();
     return { ok: true, code: "" };
   } catch (error) {
@@ -193,7 +199,7 @@ export async function markItemReadyAction(
       return { ok: false, error: "Sesión vencida, ingresá de nuevo" };
     }
     markItemReady(itemId);
-    revalidatePath("/mozo");
+    revalidateStaffViews();
     publish();
     return { ok: true, code: "" };
   } catch (error) {

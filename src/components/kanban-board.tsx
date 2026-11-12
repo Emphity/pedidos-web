@@ -28,7 +28,7 @@ export function KanbanBoard({
   }
 
   return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+    <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-3">
       <KanbanColumn
         title="En espera"
         count={waiting.length}

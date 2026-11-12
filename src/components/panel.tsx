@@ -1,24 +1,19 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import {
-  cancelOrderAction,
-  confirmPaymentAction,
-  type ActionResult,
-} from "@/app/actions";
-import { formatMoney } from "@/lib/format";
-import type { PanelOrder, PanelLine, CatalogItem } from "@/lib/types";
+import Link from "next/link";
 import { OrderForm } from "@/components/order-form";
 import { KanbanBoard } from "@/components/kanban-board";
+import { formatMoney } from "@/lib/format";
+import type { PanelOrder, PanelLine, CatalogItem } from "@/lib/types";
 
 export function Panel({
-  unpaid,
+  unpaidCount,
   lines,
   delivered,
   cancelled,
   catalog,
 }: {
-  unpaid: PanelOrder[];
+  unpaidCount: number;
   lines: {
     waiting: PanelLine[];
     preparing: PanelLine[];
@@ -28,54 +23,12 @@ export function Panel({
   cancelled: PanelOrder[];
   catalog: CatalogItem[];
 }) {
-  const [error, setError] = useState<string | null>(null);
-  const [pendingAction, startTransition] = useTransition();
-
-  function runAction(action: () => Promise<ActionResult>) {
-    setError(null);
-    startTransition(async () => {
-      const result = await action();
-      if (!result.ok) setError(result.error);
-    });
-  }
-
   const totalKanban =
     lines.waiting.length + lines.preparing.length + lines.ready.length;
   const totalFinal = delivered.length + cancelled.length;
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 py-6">
-      {unpaid.length > 0 && (
-        <section className="mb-6">
-          <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-ink">
-            Por cobrar ({unpaid.length})
-          </h2>
-          <ul className="flex flex-col gap-3">
-            {unpaid.map((order) => (
-              <li key={order.id}>
-                <UnpaidCard
-                  order={order}
-                  disabled={pendingAction}
-                  onConfirmPayment={() =>
-                    runAction(() => confirmPaymentAction(order.id))
-                  }
-                  onCancel={() => runAction(() => cancelOrderAction(order.id))}
-                />
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {error && (
-        <p
-          role="alert"
-          className="mb-3 rounded-lg border border-flag/30 bg-flag/10 px-3 py-2 text-sm font-medium text-flag"
-        >
-          {error}
-        </p>
-      )}
-
+    <div>
       {totalKanban > 0 ? (
         <KanbanBoard
           waiting={lines.waiting}
@@ -84,11 +37,18 @@ export function Panel({
         />
       ) : (
         <div className="rounded-xl border border-dashed border-line bg-card p-8 text-center">
-          <p className="text-sm text-muted">
-            {unpaid.length > 0
-              ? "Confirmá los pagos para empezar a preparar."
-              : "No hay pedidos en proceso."}
-          </p>
+          {unpaidCount > 0 ? (
+            <Link
+              href="/mozo/pagos"
+              className="text-sm font-semibold text-brand underline-offset-4 hover:underline"
+            >
+              Confirmá el pago de{" "}
+              {unpaidCount === 1 ? "1 pedido" : `${unpaidCount} pedidos`} — ir a
+              Pagos
+            </Link>
+          ) : (
+            <p className="text-sm text-muted">No hay pedidos en proceso.</p>
+          )}
         </div>
       )}
 
@@ -159,74 +119,5 @@ export function Panel({
         </div>
       </details>
     </div>
-  );
-}
-
-function UnpaidCard({
-  order,
-  disabled,
-  onConfirmPayment,
-  onCancel,
-}: {
-  order: PanelOrder;
-  disabled: boolean;
-  onConfirmPayment: () => void;
-  onCancel: () => void;
-}) {
-  function confirmPayment() {
-    if (
-      window.confirm(
-        `Pedido ${order.code}\n\n¿Confirmar pago de ${formatMoney(order.totalOrdered)} (${order.payment})?`,
-      )
-    ) {
-      onConfirmPayment();
-    }
-  }
-
-  function confirmCancel() {
-    if (
-      window.confirm(
-        `Pedido ${order.code}\n\nSe reintegra al stock lo que no se entregó.\n¿Cancelar el pedido?`,
-      )
-    ) {
-      onCancel();
-    }
-  }
-
-  return (
-    <article className="rounded-xl border border-line bg-card p-4">
-      <header className="flex flex-wrap items-baseline justify-between gap-2">
-        <div>
-          <span className="rounded-lg bg-navy px-2 py-1 font-mono text-lg font-bold tracking-widest text-gold">
-            {order.code}
-          </span>
-          <span className="ml-2 rounded bg-soft px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-muted">
-            {order.payment}
-          </span>
-          <h3 className="mt-1 text-sm font-semibold text-ink">Por cobrar</h3>
-          <p className="text-xs text-muted">
-            Total: {formatMoney(order.totalOrdered)}
-          </p>
-        </div>
-      </header>
-      <footer className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={confirmPayment}
-          className="rounded-lg bg-gold px-4 py-2 text-sm font-bold text-navy disabled:opacity-40"
-        >
-          Confirmar pago
-        </button>
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={confirmCancel}
-          className="rounded-lg border border-flag/40 px-4 py-2 text-sm font-semibold text-flag disabled:opacity-40"
-        >
-          Cancelar
-        </button>
-      </footer>
-    </article>
   );
 }
