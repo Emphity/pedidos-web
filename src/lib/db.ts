@@ -44,68 +44,12 @@ function openDb() {
       options TEXT NOT NULL DEFAULT '{}'
     );
   `);
-  const orderColumns = sqlite
-    .pragma("table_info(orders)") as Array<{ name: string }>;
-  const hasLegacyColumns = orderColumns.some((column) =>
-    ["source", "table_number", "customer", "cups", "started"].includes(
-      column.name,
-    ),
-  );
-  if (hasLegacyColumns) {
-    // migración: quitar las columnas source, table_section/table_number,
-    // customer y started (rebuild, SQLite no las puede soltar directamente
-    // por el CHECK legacy). Con FKs pausadas porque order_items referencia
-    // a orders.
-    const paidColumn = orderColumns.some((c) => c.name === "paid") ? "paid," : "";
-    sqlite.pragma("foreign_keys = OFF");
-    sqlite.exec(`
-      BEGIN;
-      CREATE TABLE orders_mig (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        code TEXT NOT NULL UNIQUE,
-        payment TEXT NOT NULL CHECK (payment IN ('efectivo','transferencia')),
-        paid INTEGER NOT NULL DEFAULT 0,
-        cancelled INTEGER NOT NULL DEFAULT 0
-      );
-      INSERT INTO orders_mig (id, code, payment, ${paidColumn}cancelled)
-        SELECT id, code, payment, ${paidColumn}cancelled FROM orders;
-      DROP TABLE orders;
-      ALTER TABLE orders_mig RENAME TO orders;
-      COMMIT;
-    `);
-    sqlite.pragma("foreign_keys = ON");
-  }
-
-  // migraciones incrementales: agregar columnas que falten en bases viejas
-  const addColumn = (
-    table: string,
-    column: string,
-    definition: string,
-  ): void => {
-    const columns = sqlite.pragma(`table_info(${table})`) as Array<{
-      name: string;
-    }>;
-    if (!columns.some((c) => c.name === column)) {
-      try {
-        sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-      } catch {
-        // otro proceso pudo agregarla en simultáneo: es la misma migración
-      }
-    }
-  };
-  addColumn("orders", "paid", "INTEGER NOT NULL DEFAULT 0");
-  addColumn("products", "category", "TEXT NOT NULL DEFAULT 'comida'");
-  addColumn("order_items", "category", "TEXT NOT NULL DEFAULT 'comida'");
-  addColumn("order_items", "ready", "INTEGER NOT NULL DEFAULT 0");
-  addColumn("order_items", "started", "INTEGER NOT NULL DEFAULT 0");
   return sqlite;
 }
 
 declare global {
-   
   var __pedidosDb: ReturnType<typeof openDb> | undefined;
 }
-
 
 const sqlite = globalThis.__pedidosDb ?? openDb();
 if (process.env.NODE_ENV !== "production") {

@@ -10,5 +10,3 @@ fallback.
 ## Ideas abiertas
 
 - Panel de pagos: mismos indicadores visuales (badges por mesa/medio de pago).
-- Limpieza futura: quitar la migración legacy de `src/lib/db.ts` cuando ya no
-  existan bases de datos viejas.

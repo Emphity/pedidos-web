@@ -69,7 +69,7 @@ export function createOrder(input: PlaceOrderInput): PlacedOrder {
       if (qty > 0) {
         runningTx
           .update(products)
-          .set({ stock: product.stock - qty })
+          .set({ stock: sql`${products.stock} - ${qty}` })
           .where(eq(products.id, product.id))
           .run();
       }
