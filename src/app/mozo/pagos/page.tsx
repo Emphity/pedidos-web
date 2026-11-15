@@ -1,7 +1,7 @@
 import { AutoRefresh } from "@/components/client-utils";
 import { PinLogin } from "@/components/pin-login";
 import { PaymentsPanel } from "@/components/payments-panel";
-import { listPanelOrders } from "@/lib/orders";
+import { listPanelData } from "@/lib/orders";
 import { isStaff } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export default async function PagosPage() {
     return <PinLogin showHint={!process.env.STAFF_PIN} />;
   }
 
-  const { unpaid } = listPanelOrders();
+  const { unpaid } = listPanelData();
 
   return (
     <>

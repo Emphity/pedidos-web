@@ -134,24 +134,29 @@ export function listCatalog() {
     .all();
 }
 
-export function listPanelOrders(): {
+// Carga todo el estado del panel en una sola pasada de orders + items:
+// pedidos por cobrar, historial (entregados/cancelados) y líneas del kanban.
+export function listPanelData(): {
   unpaid: PanelOrder[];
-  waiting: PanelOrder[];
-  preparing: PanelOrder[];
-  ready: PanelOrder[];
   delivered: PanelOrder[];
   cancelled: PanelOrder[];
-} {
-  const buckets = {
-    unpaid: [] as PanelOrder[],
-    waiting: [] as PanelOrder[],
-    preparing: [] as PanelOrder[],
-    ready: [] as PanelOrder[],
-    delivered: [] as PanelOrder[],
-    cancelled: [] as PanelOrder[],
+  lines: {
+    waiting: PanelLine[];
+    preparing: PanelLine[];
+    ready: PanelLine[];
   };
+} {
+  const unpaid: PanelOrder[] = [];
+  const delivered: PanelOrder[] = [];
+  const cancelled: PanelOrder[] = [];
+  const lines = {
+    waiting: [] as PanelLine[],
+    preparing: [] as PanelLine[],
+    ready: [] as PanelLine[],
+  };
+
   const allOrders = db.select().from(orders).all();
-  if (allOrders.length === 0) return buckets;
+  if (allOrders.length === 0) return { unpaid, delivered, cancelled, lines };
   const allItems = db.select().from(orderItems).all();
 
   const itemsByOrder = new Map<number, PanelItem[]>();
@@ -181,7 +186,6 @@ export function listPanelOrders(): {
     );
     const comidaItems = items.filter((i) => i.category === "comida");
     const fullyReady = comidaItems.every((i) => i.ready);
-    const anyStarted = comidaItems.some((i) => i.started);
     const panel: PanelOrder = {
       id: order.id,
       code: order.code,
@@ -194,74 +198,36 @@ export function listPanelOrders(): {
       fullyDelivered: totalOrdered > 0 && totalDelivered === totalOrdered,
       fullyReady,
     };
-    // Por cobrar → En espera → En preparación → Para retirar → Entregado.
-    // Se arranca a preparar línea por línea; sin líneas de comida (solo
-    // bebidas) el pedido pasa directo a Para retirar cuando está pagado.
-    if (order.cancelled) buckets.cancelled.push(panel);
-    else if (panel.fullyDelivered) buckets.delivered.push(panel);
-    else if (!order.paid) buckets.unpaid.push(panel);
-    else if (!fullyReady && !anyStarted) buckets.waiting.push(panel);
-    else if (!fullyReady) buckets.preparing.push(panel);
-    else buckets.ready.push(panel);
-  }
-  return buckets;
-}
 
-export function listPanelLines(): {
-  waiting: PanelLine[];
-  preparing: PanelLine[];
-  ready: PanelLine[];
-} {
-  const buckets = {
-    waiting: [] as PanelLine[],
-    preparing: [] as PanelLine[],
-    ready: [] as PanelLine[],
-  };
-
-  const allOrders = db.select().from(orders).all();
-  if (allOrders.length === 0) return buckets;
-  const allItems = db.select().from(orderItems).all();
-
-  // Crear mapa de orderId -> code
-  const orderCodes = new Map<number, string>();
-  for (const order of allOrders) {
-    orderCodes.set(order.id, order.code);
-  }
-
-  // Solo considerar pedidos pagados, no cancelados y no completamente entregados
-  const paidOrders = allOrders.filter((o) => o.paid && !o.cancelled);
-  const paidOrderIds = new Set(paidOrders.map((o) => o.id));
-
-  for (const item of allItems) {
-    if (!paidOrderIds.has(item.orderId)) continue;
-    if (item.deliveredQty >= item.qty) continue;
-
-    const line: PanelLine = {
-      id: item.id,
-      orderId: item.orderId,
-      orderCode: orderCodes.get(item.orderId) ?? "",
-      productName: item.productName,
-      category: item.category,
-      qty: item.qty,
-      ready: item.ready,
-      started: item.started,
-      deliveredQty: item.deliveredQty,
-      options: item.options ?? {},
-    };
-
-    // Las bebidas van directo a "Listo" (no pasan por cocina)
-    if (item.category === "bebida") {
-      buckets.ready.push(line);
-    } else if (item.ready) {
-      buckets.ready.push(line);
-    } else if (item.started) {
-      buckets.preparing.push(line);
-    } else {
-      buckets.waiting.push(line);
+    // El kanban de líneas solo muestra pedidos pagados y no cancelados,
+    // con sus líneas pendientes de entrega. Bebidas van directo a "Listo".
+    if (order.paid && !order.cancelled) {
+      for (const item of items) {
+        if (item.deliveredQty >= item.qty) continue;
+        const line: PanelLine = {
+          id: item.id,
+          orderId: item.orderId,
+          orderCode: order.code,
+          productName: item.productName,
+          category: item.category,
+          qty: item.qty,
+          ready: item.ready,
+          started: item.started,
+          deliveredQty: item.deliveredQty,
+          options: item.options,
+        };
+        if (item.category === "bebida" || item.ready) lines.ready.push(line);
+        else if (item.started) lines.preparing.push(line);
+        else lines.waiting.push(line);
+      }
     }
-  }
 
-  return buckets;
+    // Por cobrar → Entregado → Cancelado (el kanban cubre el resto de estados).
+    if (order.cancelled) cancelled.push(panel);
+    else if (panel.fullyDelivered) delivered.push(panel);
+    else if (!order.paid) unpaid.push(panel);
+  }
+  return { unpaid, delivered, cancelled, lines };
 }
 
 export function confirmPayment(orderId: number): void {
@@ -458,12 +424,22 @@ export function getOrderStates(
     .from(orders)
     .where(inArray(orders.code, clean))
     .all();
-  for (const order of rows) {
-    const items = db
+  const orderIds = rows.map((order) => order.id);
+  const itemsByOrder = new Map<number, Array<typeof orderItems.$inferSelect>>();
+  if (orderIds.length > 0) {
+    const allItems = db
       .select()
       .from(orderItems)
-      .where(eq(orderItems.orderId, order.id))
+      .where(inArray(orderItems.orderId, orderIds))
       .all();
+    for (const item of allItems) {
+      const list = itemsByOrder.get(item.orderId) ?? [];
+      list.push(item);
+      itemsByOrder.set(item.orderId, list);
+    }
+  }
+  for (const order of rows) {
+    const items = itemsByOrder.get(order.id) ?? [];
 
     const readyItems: string[] = [];
     const preparingItems: string[] = [];
@@ -478,6 +454,8 @@ export function getOrderStates(
         if (item.started) started = true;
         preparingItems.push(label);
       } else {
+        // Un ítem listo ya pasó por la cocina: cuenta como empezado
+        if (item.category === "comida") started = true;
         readyItems.push(label);
       }
     }

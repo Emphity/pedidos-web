@@ -1,11 +1,7 @@
 import { AutoRefresh } from "@/components/client-utils";
 import { PinLogin } from "@/components/pin-login";
 import { Panel } from "@/components/panel";
-import {
-  listCatalog,
-  listPanelOrders,
-  listPanelLines,
-} from "@/lib/orders";
+import { listCatalog, listPanelData } from "@/lib/orders";
 import { isStaff } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -19,8 +15,7 @@ export default async function MozoPage() {
     return <PinLogin showHint={!process.env.STAFF_PIN} />;
   }
 
-  const { unpaid, delivered, cancelled } = listPanelOrders();
-  const lines = listPanelLines();
+  const { unpaid, delivered, cancelled, lines } = listPanelData();
   const catalog = listCatalog();
 
   return (

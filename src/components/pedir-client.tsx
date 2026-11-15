@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { savedStateAction } from "@/app/actions";
-import { readLocal } from "@/components/client-utils";
+import { readLocal, useLiveEvents } from "@/components/client-utils";
 import { OrderForm } from "@/components/order-form";
 import type { CatalogItem, ClientOrderState } from "@/lib/types";
 
@@ -35,6 +35,14 @@ function writePayments(payments: Record<string, string>) {
   }
 }
 
+// Filtra los códigos cuyos pedidos ya no están activos.
+function purgeInactive(
+  current: string[],
+  states: Record<string, ClientOrderState>,
+): string[] {
+  return current.filter((code) => states[code]?.active !== false);
+}
+
 function CopyValue({ value }: { value: string }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -63,12 +71,12 @@ function CodeStatus({ state }: { state: ClientOrderState | undefined }) {
   if (!state) return null;
   if (state.paid && state.fullyReady) {
     return (
-      <p className="mt-1 text-sm font-semibold text-flag">
+      <p className="mt-1 text-sm font-semibold text-gold">
         ¡Listo! Podés venir a retirarlo
       </p>
     );
   }
-  if (state.started) {
+  if (state.started || state.readyItems.length > 0) {
     return (
       <>
         <p className="mt-1 text-sm font-semibold text-ink">
@@ -117,65 +125,56 @@ export function PedirClient({ catalog }: { catalog: CatalogItem[] }) {
     codesRef.current = codes;
   }, [codes]);
 
+  // Reemplaza la lista de códigos activos y limpia los pagos guardados.
+  function replaceCodes(alive: string[], storedPayments: Record<string, string>) {
+    const kept = Object.fromEntries(
+      Object.entries(storedPayments).filter(([code]) => alive.includes(code)),
+    );
+    codesRef.current = alive;
+    setCodes(alive);
+    writeCodes(alive);
+    setPayments(kept);
+    writePayments(kept);
+  }
+
   const syncStates = useCallback(async () => {
     const current = codesRef.current;
     if (current.length === 0) return;
     const next = await savedStateAction(current);
     setStates(next);
     // Solo purgar si algún pedido ya no está activo
-    const alive = current.filter((code) => next[code]?.active !== false);
+    const alive = purgeInactive(current, next);
     if (alive.length < current.length) {
-      writeCodes(alive);
-      setCodes(alive);
-      codesRef.current = alive;
-      const stored = readPayments();
-      const kept = Object.fromEntries(
-        Object.entries(stored).filter(([code]) => alive.includes(code)),
-      );
-      setPayments(kept);
-      writePayments(kept);
+      replaceCodes(alive, readPayments());
       if (alive.length === 0) setView("form");
     }
   }, []);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- primer hydrate: localStorage es un sistema externo
+    /* eslint-disable react-hooks/set-state-in-effect -- primer hydrate: localStorage es un sistema externo */
     const storedCodes = readCodes();
     const storedPayments = readPayments();
     setCodes(storedCodes);
     setPayments(storedPayments);
     codesRef.current = storedCodes;
-    
+
     // Si hay códigos guardados, mostrar la vista de códigos
     if (storedCodes.length > 0) {
       setView("codes");
       savedStateAction(storedCodes).then((nextStates) => {
         setStates(nextStates);
-        // Solo purgar si algún pedido ya no está activo
-        const alive = storedCodes.filter((code) => nextStates[code]?.active !== false);
+        const alive = purgeInactive(storedCodes, nextStates);
         if (alive.length < storedCodes.length) {
-          writeCodes(alive);
-          setCodes(alive);
-          codesRef.current = alive;
-          const kept = Object.fromEntries(
-            Object.entries(storedPayments).filter(([code]) => alive.includes(code)),
-          );
-          setPayments(kept);
-          writePayments(kept);
+          replaceCodes(alive, storedPayments);
         }
       });
     }
-    
+
     setMounted(true);
+    /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
 
-  useEffect(() => {
-    const source = new EventSource("/api/events");
-    source.onmessage = () => {
-      if (document.visibilityState === "visible") void syncStates();
-    };
-    return () => source.close();
-  }, [syncStates]);
+  useLiveEvents(syncStates);
 
   function handlePlaced(
     code: string,
@@ -231,7 +230,7 @@ export function PedirClient({ catalog }: { catalog: CatalogItem[] }) {
             </div>
           )}
           <p className="mt-3 text-xs text-white/80">
-            Las bebidas se retiran en el puesto de bebidas cuando quieras. La
+            Las bebidas se retiran cuando quieras. La
             comida te avisamos acá mismo cuando esté lista.
           </p>
           <button

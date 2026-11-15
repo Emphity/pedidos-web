@@ -1,23 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-
-export function AutoRefresh() {
-  const router = useRouter();
-
-  useEffect(() => {
-    const source = new EventSource("/api/events");
-    source.onmessage = () => {
-      if (document.visibilityState === "visible") {
-        router.refresh();
-      }
-    };
-    return () => source.close();
-  }, [router]);
-
-  return null;
-}
 
 export function readLocal<T>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
@@ -30,30 +14,33 @@ export function readLocal<T>(key: string, fallback: T): T {
   }
 }
 
-export function useLocalState<T>(key: string, fallback: T) {
-  const [value, setValue] = useState<T>(fallback);
-  const [loaded, setLoaded] = useState(false);
-  const updateRef = useRef<(next: T) => void>(() => {});
+// Suscribe a los eventos en vivo (SSE) y al foco de la pestaña: dispara
+// el callback solo cuando la pestaña está visible.
+export function useLiveEvents(onEvent: () => void) {
+  const callbackRef = useRef(onEvent);
+  useEffect(() => {
+    callbackRef.current = onEvent;
+  });
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- primer hydrate: localStorage es un sistema externo
-    setValue(readLocal<T>(key, fallback));
-     
-    setLoaded(true);
-    updateRef.current = (next: T) => {
-      setValue(next);
-      try {
-        window.localStorage.setItem(key, JSON.stringify(next));
-      } catch {
-        // modo privado: no persiste, no rompe
-      }
+    const fire = () => {
+      if (document.visibilityState === "visible") callbackRef.current();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+    const source = new EventSource("/api/events");
+    source.onmessage = fire;
+    window.addEventListener("focus", fire);
+    document.addEventListener("visibilitychange", fire);
+    return () => {
+      source.close();
+      window.removeEventListener("focus", fire);
+      document.removeEventListener("visibilitychange", fire);
+    };
+  }, []);
+}
 
-  function update(next: T) {
-    updateRef.current(next);
-  }
-
-  return { value, update, loaded };
+// Refresca el server component actual con los eventos en vivo.
+export function AutoRefresh() {
+  const router = useRouter();
+  useLiveEvents(router.refresh);
+  return null;
 }

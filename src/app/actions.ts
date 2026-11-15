@@ -29,6 +29,8 @@ export type ActionResult =
 
 export type LoginState = { error?: string };
 
+const SESSION_EXPIRED = "Sesión vencida, ingresá de nuevo";
+
 async function clientKey(scope: string): Promise<string> {
   const store = await headers();
   const forwarded = store.get("x-forwarded-for") ?? "";
@@ -115,94 +117,50 @@ async function assertStaff(): Promise<boolean> {
   return true;
 }
 
-export async function deliverUnitAction(itemId: number): Promise<ActionResult> {
+// Envuelve una mutación de staff: valida sesión, ejecuta, revalida las
+// vistas del panel y publica el evento de actualización.
+async function staffAction(mutate: () => void): Promise<ActionResult> {
   try {
     if (!(await assertStaff())) {
-      return { ok: false, error: "Sesión vencida, ingresá de nuevo" };
+      return { ok: false, error: SESSION_EXPIRED };
     }
-    deliverUnit(itemId);
+    mutate();
     revalidateStaffViews();
     publish();
     return { ok: true, code: "" };
   } catch (error) {
     return fail(error);
   }
+}
+
+export async function deliverUnitAction(itemId: number): Promise<ActionResult> {
+  return staffAction(() => deliverUnit(itemId));
 }
 
 export async function deliverWholeOrderAction(
   orderId: number,
 ): Promise<ActionResult> {
-  try {
-    if (!(await assertStaff())) {
-      return { ok: false, error: "Sesión vencida, ingresá de nuevo" };
-    }
-    deliverWholeOrder(orderId);
-    revalidateStaffViews();
-    publish();
-    return { ok: true, code: "" };
-  } catch (error) {
-    return fail(error);
-  }
+  return staffAction(() => deliverWholeOrder(orderId));
 }
 
 export async function cancelOrderAction(orderId: number): Promise<ActionResult> {
-  try {
-    if (!(await assertStaff())) {
-      return { ok: false, error: "Sesión vencida, ingresá de nuevo" };
-    }
-    cancelOrder(orderId);
-    revalidateStaffViews();
-    publish();
-    return { ok: true, code: "" };
-  } catch (error) {
-    return fail(error);
-  }
+  return staffAction(() => cancelOrder(orderId));
 }
 
 export async function confirmPaymentAction(
   orderId: number,
 ): Promise<ActionResult> {
-  try {
-    if (!(await assertStaff())) {
-      return { ok: false, error: "Sesión vencida, ingresá de nuevo" };
-    }
-    confirmPayment(orderId);
-    revalidateStaffViews();
-    publish();
-    return { ok: true, code: "" };
-  } catch (error) {
-    return fail(error);
-  }
+  return staffAction(() => confirmPayment(orderId));
 }
 
 export async function startItemPreparingAction(
   itemId: number,
 ): Promise<ActionResult> {
-  try {
-    if (!(await assertStaff())) {
-      return { ok: false, error: "Sesión vencida, ingresá de nuevo" };
-    }
-    startItemPreparing(itemId);
-    revalidateStaffViews();
-    publish();
-    return { ok: true, code: "" };
-  } catch (error) {
-    return fail(error);
-  }
+  return staffAction(() => startItemPreparing(itemId));
 }
 
 export async function markItemReadyAction(
   itemId: number,
 ): Promise<ActionResult> {
-  try {
-    if (!(await assertStaff())) {
-      return { ok: false, error: "Sesión vencida, ingresá de nuevo" };
-    }
-    markItemReady(itemId);
-    revalidateStaffViews();
-    publish();
-    return { ok: true, code: "" };
-  } catch (error) {
-    return fail(error);
-  }
+  return staffAction(() => markItemReady(itemId));
 }

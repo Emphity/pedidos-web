@@ -1,10 +1,14 @@
 # Plan / pendientes
 
-## Gestión visual del panel de mozos
+## Gestión visual del panel de mozos — ✅ Implementado
 
-Reemplazar (o complementar) la gestión actual del panel de mozos por una gestión visual:
+El panel de mozos ya tiene la vista kanban (`src/components/kanban-board.tsx`):
+columnas "En espera", "En preparación" y "Listo", botones grandes para avanzar
+y actualización en tiempo real vía SSE (`/api/events`) con `AutoRefresh` como
+fallback.
 
-- Vista de pedidos en tarjetas/kanban: columnas "Pendientes", "Entregados" y "Cancelados".
-- Interacción con toque: botones grandes para avanzar unidades o entregar todo.
-- Indicadores visuales de estado (colores/badges por mesa, medio de pago, progreso de entrega).
-- Actualización en tiempo real (polling o SSE) como el panel actual.
+## Ideas abiertas
+
+- Panel de pagos: mismos indicadores visuales (badges por mesa/medio de pago).
+- Limpieza futura: quitar la migración legacy de `src/lib/db.ts` cuando ya no
+  existan bases de datos viejas.

@@ -24,8 +24,7 @@ const {
   markItemReady,
   getOrderStates,
   placeOrderSchema,
-  listPanelOrders,
-  listPanelLines,
+  listPanelData,
 } = await import("../src/lib/orders");
 
 const MENU = [
@@ -105,7 +104,7 @@ try {
 expect("10. entregar sin pago falla", failed);
 
 // 4. no se puede empezar a preparar sin pago; el pago solo confirma, no avanza el estado
-let buckets = listPanelOrders();
+let buckets = listPanelData();
 expect("11a. pedido sin pagar está en Por cobrar", buckets.unpaid.some((o) => o.code === code));
 const firstComida = db
   .select()
@@ -123,16 +122,16 @@ expect("11b. empezar a preparar sin pago falla", failedStart);
 confirmPayment(orderId);
 state = getOrderStates([code])[code];
 expect("11c. pago confirmado, sin empezar a preparar", state.paid === true && state.started === false);
-buckets = listPanelOrders();
-expect("12. pedido pagado sigue en En espera", buckets.waiting.some((o) => o.code === code));
-expect("13. el pedido registra los vasos como línea", buckets.waiting.find((o) => o.code === code)!.items.some((i) => i.productName === "Vaso" && i.qty === 2));
+buckets = listPanelData();
+expect("12. pedido pagado: sus líneas siguen en En espera", buckets.lines.waiting.some((l) => l.orderCode === code));
+expect("13. el pedido registra los vasos como línea (directo a Listo)", buckets.lines.ready.find((l) => l.orderCode === code && l.productName === "Vaso")?.qty === 2);
 
 // 5. empezar a preparar una línea
 startItemPreparing(firstComida.id);
 state = getOrderStates([code])[code];
 expect("13a. la línea empezó a prepararse", state.started === true);
-buckets = listPanelOrders();
-expect("13b. pedido pasa a Preparando", buckets.preparing.some((o) => o.code === code));
+buckets = listPanelData();
+expect("13b. pedido pasa a Preparando", buckets.lines.preparing.some((l) => l.orderCode === code));
 
 // 6. marcar comida lista (cada línea se arranca antes de marcarse lista)
 const comidaItems = db
@@ -147,8 +146,8 @@ for (const item of comidaItems) {
 state = getOrderStates([code])[code];
 expect("14. todo listo tras marcar la comida", state.fullyReady === true);
 
-buckets = listPanelOrders();
-expect("15. pedido pasa a Para retirar", buckets.ready.some((o) => o.code === code));
+buckets = listPanelData();
+expect("15. pedido pasa a Para retirar", buckets.lines.ready.some((l) => l.orderCode === code));
 
 // 7. entrega parcial: una coca
 const cocaItem = db
@@ -172,12 +171,12 @@ const second = tryOrder({
 expect("18. segundo pedido creado", second.ok);
 if (!second.ok) process.exit(1);
 cancelOrder(second.result.id);
-buckets = listPanelOrders();
+buckets = listPanelData();
 expect(
   "19. panel: el cancelado está solo en Cancelados",
   buckets.cancelled.some((o) => o.code === second.result.code) &&
     !buckets.unpaid.some((o) => o.code === second.result.code) &&
-    !buckets.waiting.some((o) => o.code === second.result.code) &&
+    !buckets.lines.waiting.some((l) => l.orderCode === second.result.code) &&
     buckets.cancelled[0].cancelled === true,
 );
 stocks = db.select().from(products).all();
@@ -209,7 +208,7 @@ if (!soloBebida.ok) process.exit(1);
 confirmPayment(soloBebida.result.id);
 const soloState = getOrderStates([soloBebida.result.code])[soloBebida.result.code];
 expect("24. pedido de solo bebidas tiene los ítems listos", soloState.fullyReady === true && soloState.readyItems.length === 1);
-expect("24b. pedido de solo bebidas pasa a Para retirar tras el pago", listPanelOrders().ready.some((o) => o.code === soloBebida.result.code));
+expect("24b. pedido de solo bebidas pasa a Para retirar tras el pago", listPanelData().lines.ready.some((l) => l.orderCode === soloBebida.result.code));
 
 // 13. kanban por productos
 // Primero verificamos el estado antes de crear nuevos pedidos
@@ -231,7 +230,7 @@ const order3 = tryOrder({
 if (!order3.ok) process.exit(1);
 confirmPayment(order3.result.id);
 
-const kanban1 = listPanelLines();
+const kanban1 = listPanelData().lines;
 expect("25a. kanban: panchos en espera (2 líneas)", kanban1.waiting.filter((l) => l.productName === "Pancho clásico").length === 2);
 expect("25b. kanban: empanadas en espera (1 línea)", kanban1.waiting.filter((l) => l.productName === "Empanada carne").length === 1);
 expect("25c. kanban: no hay líneas de comida preparando aún", kanban1.preparing.length === 0);
@@ -243,7 +242,7 @@ const panchoItem = db.select().from(orderItems).all().find(
 )!;
 startItemPreparing(panchoItem.id);
 
-const kanban2 = listPanelLines();
+const kanban2 = listPanelData().lines;
 expect("25e. kanban: 1 línea de panchos pasa a preparando", kanban2.preparing.some((l) => l.productName === "Pancho clásico"));
 expect("25f. kanban: empanadas siguen en espera", kanban2.waiting.some((l) => l.productName === "Empanada carne"));
 
@@ -255,7 +254,7 @@ const panchoItem2 = db.select().from(orderItems).all().find(
 startItemPreparing(panchoItem2.id);
 markItemReady(panchoItem2.id);
 
-const kanban3 = listPanelLines();
+const kanban3 = listPanelData().lines;
 expect("25g. kanban: 2 líneas de panchos listas", kanban3.ready.filter((l) => l.productName === "Pancho clásico").length === 2);
 
 // Verificar que las bebidas aparecen en "Listo"
