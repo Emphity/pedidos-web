@@ -1,0 +1,270 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-flowchart" viewBox="0 0 1024 1861" width="1024" height="1861" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_fm:var(--pele-font-mono,ui-monospace, SFMono-Regular, &quot;Cascadia Code&quot;, &quot;IBM Plex Mono&quot;, &quot;Roboto Mono&quot;, &quot;DejaVu Sans Mono&quot;, &quot;Liberation Mono&quot;, Menlo, Monaco, &quot;Consolas&quot;, &quot;Source Code Pro&quot;, monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,-apple-system, BlinkMacSystemFont, &quot;Inter Variable&quot;, Inter, &quot;Segoe UI&quot;, Helvetica, Arial, sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="flowchart">
+  <g class="pele-clusters">
+    <g class="pele-cluster" data-id="grupo3">
+      <rect x="158.2" y="1036.94" width="377.53" height="815.93" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/>
+      <text class="pele-cluster-label" fill="var(--_m)" x="205.23" y="1062.54" text-anchor="middle">Supervisor</text>
+    </g>
+    <g class="pele-cluster" data-id="grupo2">
+      <rect x="651.99" y="499.79" width="363.68" height="476.16" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/>
+      <text class="pele-cluster-label" fill="var(--_m)" x="696.43" y="525.39" text-anchor="middle">Cocineros</text>
+    </g>
+    <g class="pele-cluster" data-id="grupo1">
+      <rect x="8" y="8" width="623.99" height="967.94" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)" style="rx:var(--_r)"/>
+      <text class="pele-cluster-label" fill="var(--_m)" x="80.63" y="33.6" text-anchor="middle">Equipo que cobra</text>
+    </g>
+  </g>
+  <g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round">
+    <g class="pele-edge" data-id="L_A_B_0">
+      <path d="M346.97,96L346.97,125"/>
+      <path class="pele-marker" d="M346.97,132L343.61,124L350.33,124Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_B_C_0">
+      <path d="M329.51,240.79C329.51,253.49 191.97,253.49 191.97,266.2L191.97,305.7"/>
+      <path class="pele-marker" d="M191.97,312.7L188.61,304.7L195.33,304.7Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_C_C_0">
+      <path d="M306.99,376.59C332.99,368.59 332.99,400.59 313.68,394.65"/>
+      <path class="pele-marker" d="M306.99,392.59L315.63,391.73L313.65,398.15Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_C_D_0">
+      <path d="M191.97,456.48L191.97,510.48"/>
+      <path class="pele-marker" d="M191.97,517.48L188.61,509.48L195.33,509.48Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_D_D_0">
+      <path d="M282.55,566.09C308.55,558.09 308.55,590.09 289.24,584.15"/>
+      <path class="pele-marker" d="M282.55,582.09L291.19,581.23L289.21,587.66Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_D_F_0">
+      <path d="M191.97,630.71L191.97,684.71"/>
+      <path class="pele-marker" d="M191.97,691.71L188.61,683.71L195.33,683.71Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_F_F_0">
+      <path d="M306.56,755.33C332.56,747.33 332.56,779.33 313.25,773.38"/>
+      <path class="pele-marker" d="M306.56,771.33L315.19,770.47L313.21,776.89Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_F_G_0">
+      <path d="M191.97,834.94L191.97,874.44C191.97,878.09 321.63,881.67 321.63,885.32L321.63,888.94"/>
+      <path class="pele-marker" d="M321.63,895.94L318.27,887.94L324.99,887.94Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_B_H_0">
+      <path d="M364.42,240.79C364.42,253.49 501.96,253.49 501.96,266.2L501.96,339.41"/>
+      <path class="pele-marker" d="M501.96,346.41L498.6,338.41L505.32,338.41Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_H_H_0">
+      <path d="M563.05,376.59C589.05,368.59 589.05,400.59 569.74,394.65"/>
+      <path class="pele-marker" d="M563.05,392.59L571.68,391.73L569.71,398.15Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_H_G_0">
+      <path d="M501.96,422.76L501.96,834.94C501.96,858.94 372.3,858.94 372.3,882.94L372.3,888.94"/>
+      <path class="pele-marker" d="M372.3,895.94L368.94,887.94L375.66,887.94Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_R_O_0">
+      <path d="M871.07,587.79L871.07,594.13C871.07,598.21 825.48,598.21 825.48,602.29L825.48,656.79"/>
+      <path class="pele-marker" d="M825.48,663.79L822.12,655.79L828.84,655.79Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_O_P_0">
+      <path d="M755.75,711.79L755.75,765.79"/>
+      <path class="pele-marker" d="M755.75,772.79L752.39,764.79L759.11,764.79Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_P_Q_0">
+      <path d="M755.75,820.79C755.75,837.29 898.41,837.29 898.41,853.79L898.41,859.79"/>
+      <path class="pele-marker" d="M898.41,866.79L895.05,858.79L901.77,858.79Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_Q_O_0">
+      <path d="M914.41,856.79L914.41,772.79C914.41,748.79 861.57,748.79 861.57,724.79L861.57,718.79"/>
+      <path class="pele-marker" d="M861.57,711.79L864.93,719.79L858.21,719.79Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_Q_R_0">
+      <path d="M930.41,866.79L930.41,853.79C930.41,837.29 991.48,837.29 991.48,820.79L991.48,612.29C991.48,605.72 887.07,605.72 887.07,599.16L887.07,594.79"/>
+      <path class="pele-marker" d="M887.07,587.79L890.43,595.79L883.71,595.79Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_G_I_0">
+      <path d="M346.97,943.94L346.97,1089.94"/>
+      <path class="pele-marker" d="M346.97,1096.94L343.61,1088.94L350.33,1088.94Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_I_J_0">
+      <path d="M346.97,1144.94L346.97,1213.94"/>
+      <path class="pele-marker" d="M346.97,1220.94L343.61,1212.94L350.33,1212.94Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_J_J_0">
+      <path d="M466.79,1287.83C492.79,1279.83 492.79,1311.83 473.48,1305.89"/>
+      <path class="pele-marker" d="M466.79,1303.83L475.42,1302.97L473.45,1309.4Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_J_K_0">
+      <path d="M346.97,1370.72L346.97,1424.72"/>
+      <path class="pele-marker" d="M346.97,1431.72L343.61,1423.72L350.33,1423.72Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_K_L_0">
+      <path d="M346.97,1479.72L346.97,1508.72"/>
+      <path class="pele-marker" d="M346.97,1515.72L343.61,1507.72L350.33,1507.72Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_L_M_0">
+      <path d="M308.43,1598.79L308.43,1676.88"/>
+      <path class="pele-marker" d="M308.43,1683.88L305.07,1675.88L311.79,1675.88Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_L_M_2">
+      <path d="M385.5,1598.79L385.5,1676.88"/>
+      <path class="pele-marker" d="M385.5,1683.88L382.14,1675.88L388.86,1675.88Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <g class="pele-edge" data-id="L_M_N_0">
+      <path d="M346.97,1731.88L346.97,1785.88"/>
+      <path class="pele-marker" d="M346.97,1792.88L343.61,1784.88L350.33,1784.88Z" fill="var(--_l)" stroke="none"/>
+    </g>
+  </g>
+  <g class="pele-edge-labels" font-size="14">
+    <g class="pele-edge-label" data-id="L_B_C_0">
+      <rect x="142.62" y="268.2" width="98.69" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="191.97" y="283.6" text-anchor="middle">Transferencia</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_C_C_0">
+      <rect x="338.99" y="374.09" width="26.94" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="352.47" y="389.49" text-anchor="middle">No</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_C_D_0">
+      <rect x="181.78" y="472.98" width="20.37" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="191.97" y="488.38" text-anchor="middle">Sí</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_D_D_0">
+      <rect x="314.55" y="563.59" width="26.94" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="328.02" y="578.99" text-anchor="middle">No</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_D_F_0">
+      <rect x="181.78" y="647.21" width="20.37" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="191.97" y="662.61" text-anchor="middle">Sí</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_F_F_0">
+      <rect x="338.56" y="752.83" width="26.94" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="352.03" y="768.23" text-anchor="middle">No</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_F_G_0">
+      <rect x="181.78" y="851.44" width="20.37" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="191.97" y="866.84" text-anchor="middle">Sí</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_B_H_0">
+      <rect x="471.31" y="268.2" width="61.31" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="501.96" y="283.6" text-anchor="middle">Efectivo</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_H_H_0">
+      <rect x="595.05" y="374.09" width="26.94" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="608.52" y="389.49" text-anchor="middle">No</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_H_G_0">
+      <rect x="491.78" y="563.59" width="20.37" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="501.96" y="578.99" text-anchor="middle">Sí</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_R_O_0">
+      <rect x="736.28" y="604.29" width="178.39" height="36" rx="3" fill="var(--_bg)"/>
+      <text text-anchor="middle" xml:space="preserve"><tspan x="825.48" y="618.19">Designan a alguien que lo</tspan><tspan x="825.48" y="636.19">arme</tspan></text>
+    </g>
+    <g class="pele-edge-label" data-id="L_O_P_0">
+      <rect x="716.58" y="728.29" width="78.35" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="755.75" y="743.69" text-anchor="middle">Terminado</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_Q_O_0">
+      <rect x="867.51" y="786.29" width="93.78" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="914.41" y="801.69" text-anchor="middle">Parcialmente</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_Q_R_0">
+      <rect x="981.3" y="786.29" width="20.37" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="991.48" y="801.69" text-anchor="middle">Sí</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_G_I_0">
+      <rect x="286.2" y="992.44" width="121.54" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="346.97" y="1007.84" text-anchor="middle">Pago confirmado</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_I_J_0">
+      <rect x="243.44" y="1161.44" width="207.04" height="36" rx="3" fill="var(--_bg)"/>
+      <text text-anchor="middle" xml:space="preserve"><tspan x="346.97" y="1175.34">Designación de alguien que lo</tspan><tspan x="346.97" y="1193.34">arme</tspan></text>
+    </g>
+    <g class="pele-edge-label" data-id="L_J_J_0">
+      <rect x="498.79" y="1285.33" width="26.94" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="512.26" y="1300.73" text-anchor="middle">No</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_J_K_0">
+      <rect x="336.78" y="1387.22" width="20.37" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="346.97" y="1402.62" text-anchor="middle">Sí</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_L_M_0">
+      <rect x="298.24" y="1639.38" width="20.37" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="308.43" y="1654.78" text-anchor="middle">Sí</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_L_M_2">
+      <rect x="338.61" y="1639.38" width="93.78" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="385.5" y="1654.78" text-anchor="middle">Parcialmente</text>
+    </g>
+    <g class="pele-edge-label" data-id="L_M_N_0">
+      <rect x="266.43" y="1748.38" width="161.06" height="21" rx="3" fill="var(--_bg)"/>
+      <text x="346.97" y="1763.78" text-anchor="middle">Cliente muestra código</text>
+    </g>
+  </g>
+  <g class="pele-nodes">
+    <g class="pele-node pele-shape-rect sistema" data-id="A" transform="translate(346.97,72)">
+      <rect x="-66.87" y="-24" width="133.73" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r);fill:#C8E6C9;stroke:#2E7D32;"/>
+      <text class="pele-label" style="fill:#000;" x="0" y="5.6" text-anchor="middle">Llega pedido</text>
+    </g>
+    <g class="pele-node pele-shape-diam cliente" data-id="B" transform="translate(346.97,191.85)">
+      <polygon points="0,-59.85 95.76,0 0,59.85 -95.76,0" fill="var(--_s)" stroke="var(--_b)" style="fill:#BBDEFB;stroke:#1565C0;"/>
+      <text class="pele-label" style="fill:#000;" x="0" y="5.6" text-anchor="middle">Método de pago</text>
+    </g>
+    <g class="pele-node pele-shape-diam cliente" data-id="C" transform="translate(191.97,384.59)">
+      <polygon points="0,-71.89 115.03,0 0,71.89 -115.03,0" fill="var(--_s)" stroke="var(--_b)" style="fill:#BBDEFB;stroke:#1565C0;"/>
+      <text class="pele-label" style="fill:#000;" x="0" y="5.6" text-anchor="middle">¿Envió comprobante?</text>
+    </g>
+    <g class="pele-node pele-shape-diam cliente" data-id="D" transform="translate(191.97,574.09)">
+      <polygon points="0,-56.62 90.58,0 0,56.62 -90.58,0" fill="var(--_s)" stroke="var(--_b)" style="fill:#BBDEFB;stroke:#1565C0;"/>
+      <text class="pele-label" style="fill:#000;" x="0" y="5.6" text-anchor="middle">¿Envió código?</text>
+    </g>
+    <g class="pele-node pele-shape-diam cliente" data-id="F" transform="translate(191.97,763.33)">
+      <polygon points="0,-71.62 114.59,0 0,71.62 -114.59,0" fill="var(--_s)" stroke="var(--_b)" style="fill:#BBDEFB;stroke:#1565C0;"/>
+      <text class="pele-label" style="fill:#000;" x="0" y="5.6" text-anchor="middle">¿Llegó transferencia?</text>
+    </g>
+    <g class="pele-node pele-shape-rect" data-id="G" transform="translate(346.97,919.94)">
+      <rect x="-77.34" y="-24" width="154.67" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/>
+      <text class="pele-label" x="0" y="5.6" text-anchor="middle">Confirmar pago</text>
+    </g>
+    <g class="pele-node pele-shape-diam cliente" data-id="H" transform="translate(501.96,384.59)">
+      <polygon points="0,-38.18 61.08,0 0,38.18 -61.08,0" fill="var(--_s)" stroke="var(--_b)" style="fill:#BBDEFB;stroke:#1565C0;"/>
+      <text class="pele-label" style="fill:#000;" x="0" y="5.6" text-anchor="middle">¿Pagó?</text>
+    </g>
+    <g class="pele-node pele-shape-rect" data-id="R" transform="translate(879.07,563.79)">
+      <rect x="-58.52" y="-24" width="117.04" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/>
+      <text class="pele-label" x="0" y="5.6" text-anchor="middle">Esperando</text>
+    </g>
+    <g class="pele-node pele-shape-rect" data-id="O" transform="translate(825.48,687.79)">
+      <rect x="-88.09" y="-24" width="176.19" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/>
+      <text class="pele-label" x="0" y="5.6" text-anchor="middle">Comenzar a armar</text>
+    </g>
+    <g class="pele-node pele-shape-rect" data-id="P" transform="translate(755.75,796.79)">
+      <rect x="-91.76" y="-24" width="183.52" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/>
+      <text class="pele-label" x="0" y="5.6" text-anchor="middle">Agrupar por código</text>
+    </g>
+    <g class="pele-node pele-shape-diam" data-id="Q" transform="translate(914.41,910.37)">
+      <polygon points="0,-53.58 85.73,0 0,53.58 -85.72,0" fill="var(--_s)" stroke="var(--_b)"/>
+      <text class="pele-label" x="0" y="5.6" text-anchor="middle">¿Pedido listo?</text>
+    </g>
+    <g class="pele-node pele-shape-rect sistema" data-id="I" transform="translate(346.97,1120.94)">
+      <rect x="-55.74" y="-24" width="111.48" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r);fill:#C8E6C9;stroke:#2E7D32;"/>
+      <text class="pele-label" style="fill:#000;" x="0" y="5.6" text-anchor="middle">En espera</text>
+    </g>
+    <g class="pele-node pele-shape-diam" data-id="J" transform="translate(346.97,1295.83)">
+      <polygon points="0,-74.89 119.82,0 0,74.89 -119.82,0" fill="var(--_s)" stroke="var(--_b)"/>
+      <text class="pele-label" x="0" y="5.6" text-anchor="middle">¿Se comenzó a armar?</text>
+    </g>
+    <g class="pele-node pele-shape-rect sistema" data-id="K" transform="translate(346.97,1455.72)">
+      <rect x="-75.23" y="-24" width="150.46" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r);fill:#C8E6C9;stroke:#2E7D32;"/>
+      <text class="pele-label" style="fill:#000;" x="0" y="5.6" text-anchor="middle">En preparación</text>
+    </g>
+    <g class="pele-node pele-shape-diam" data-id="L" transform="translate(346.97,1569.3)">
+      <polygon points="0,-53.58 85.73,0 0,53.58 -85.72,0" fill="var(--_s)" stroke="var(--_b)"/>
+      <text class="pele-label" x="0" y="5.6" text-anchor="middle">¿Pedido listo?</text>
+    </g>
+    <g class="pele-node pele-shape-rect sistema" data-id="M" transform="translate(346.97,1707.88)">
+      <rect x="-97.29" y="-24" width="194.57" height="48" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r);fill:#C8E6C9;stroke:#2E7D32;"/>
+      <text class="pele-label" style="fill:#000;" x="0" y="5.6" text-anchor="middle">Notificación de retiro</text>
+    </g>
+    <g class="pele-node pele-shape-stadium" data-id="N" transform="translate(346.97,1816.88)">
+      <rect x="-47.75" y="-24" width="95.51" height="48" rx="24" fill="var(--_s)" stroke="var(--_b)"/>
+      <text class="pele-label" x="0" y="5.6" text-anchor="middle">Retira</text>
+    </g>
+  </g>
+</svg>
