@@ -1,6 +1,8 @@
 import Image from "next/image";
+import Link from "next/link";
 import { listCatalog } from "@/lib/orders";
 import { PedirClient } from "@/components/pedir-client";
+import { HeroWaves } from "@/components/hero-waves";
 
 export const dynamic = "force-dynamic";
 
@@ -13,29 +15,32 @@ export default function PedirPage() {
 
   return (
     <div className="min-h-dvh">
-      <header className="relative overflow-hidden bg-brand px-4 pb-6 pt-6 text-white">
-        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-8">
-          <span className="absolute -left-8 top-3 h-5 w-[55%] -rotate-3 rounded-full bg-flag" />
-          <span className="absolute -left-10 top-6 h-4 w-[70%] -rotate-2 rounded-full bg-gold" />
-        </div>
-        <div className="relative mx-auto flex w-full max-w-md items-center gap-3">
-          <Image
-            src="/logo-512.png"
-            alt="Escudo del Batallón 11"
-            width={56}
-            height={56}
-            priority
-            className="rounded-full bg-white p-0.5 shadow"
-          />
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-widest text-gold">
-              Fiesta de Promesas · Batallón 11
-            </p>
-            <h1 className="text-2xl font-bold tracking-tight">
-              Hacé tu pedido
-            </h1>
+      <header className="relative overflow-hidden bg-brand pb-12 pt-4 text-white">
+        <div className="relative z-10 mx-auto w-full max-w-md px-4">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1 text-sm text-white/75 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
+          >
+            ← Volver
+          </Link>
+          <div className="mt-3 flex items-center gap-3">
+            <Image
+              src="/logo-512.png"
+              alt="Escudo del Batallón 11 Gral. José M. Paz"
+              width={52}
+              height={52}
+              priority
+              className="rounded-full bg-white p-0.5 shadow"
+            />
+            <div>
+              <p className="text-sm text-white/75">Fiesta de Promesas</p>
+              <h1 className="font-display text-3xl uppercase leading-none">
+                Hacé tu pedido
+              </h1>
+            </div>
           </div>
         </div>
+        <HeroWaves className="h-10" />
       </header>
       <PedirClient catalog={catalog} />
     </div>
