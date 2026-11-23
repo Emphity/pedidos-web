@@ -114,17 +114,22 @@ scripts/  # Seed de la base y test de humo
 ```
 
 ## Roadmap
-
+### Completado
 - [x] Panel de staff con vista kanban (columnas En espera / En preparación / Listo)
 - [x] Actualización en tiempo real vía SSE con `AutoRefresh` como fallback
 - [x] Persistencia local + en servidor del estado del pedido del cliente
-- [ ] Recopilación de datos para posterior análisis:
-  - [ ] Marcas de tiempo: Cuándo ingresó la orden; cambio de estado (en espera, preparando, listo).
+
+### Activo
 - [ ] Mejoras del panel de staff
   - [ ] Gestión visual en el tablero kanban (<span style="display: inline-block; width: 10px; height: 10px; background-color: yellow;"></span> = mayonesa, <span style="display: inline-block; width: 10px; height: 10px; background-color: red; border-radius: 50%;"></span>= tomate, etc. Y/o usar emojis: 🍅,🥬)
-  - [ ] Eliminar botones de kanban y que las tarjetas sean "arrastrables".
-  - [ ] Simplificación panel de pagos para que no sea tan overwhelming.
+  - [ ] Simplificación panel de pagos para que no sea tan abrumador (overwhelming).
+  - [ ] Eliminar botones de kanban y que las tarjetas sean "arrastrables". (Esperando análisis)
+
+### Planeado
+- [ ] Recopilación de datos para posterior análisis:
+  - [ ] Marcas de tiempo: Cuándo ingresó la orden; cambio de estado (en espera, preparando, listo).
 - [ ] Comprobante de transferencia: adjuntarlo desde la página para confirmar pagos (idea abierta, por decidir)
+- [ ] Creación de tutoriales para enseñar a usar la página.
 
 ## Contribuir
 
