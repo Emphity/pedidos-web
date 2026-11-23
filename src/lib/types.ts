@@ -54,6 +54,14 @@ export type PanelLine = {
   options: Record<string, boolean>;
 };
 
+// Resultado de buscar un pedido por código para el panel de pagos:
+// distingue pendientes de cobro de inexistentes, cobrados o cancelados.
+export type PaymentLookup =
+  | { status: "pendiente"; order: PanelOrder }
+  | { status: "pagado" }
+  | { status: "cancelado" }
+  | { status: "inexistente" };
+
 export type ClientOrderState = {
   active: boolean;
   paid: boolean;

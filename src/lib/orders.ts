@@ -10,6 +10,7 @@ import type {
   PanelItem,
   PanelLine,
   PanelOrder,
+  PaymentLookup,
 } from "./types";
 
 export const placeOrderSchema = z.object({
@@ -134,6 +135,47 @@ export function listCatalog() {
     .all();
 }
 
+function toPanelItem(item: typeof orderItems.$inferSelect): PanelItem {
+  return {
+    id: item.id,
+    orderId: item.orderId,
+    productName: item.productName,
+    category: item.category,
+    unitPrice: item.unitPrice,
+    qty: item.qty,
+    ready: item.ready,
+    started: item.started,
+    deliveredQty: item.deliveredQty,
+    options: item.options ?? {},
+  };
+}
+
+// Arma la vista de un pedido para los paneles del staff.
+function toPanelOrder(
+  order: typeof orders.$inferSelect,
+  items: PanelItem[],
+): PanelOrder {
+  const totalOrdered = items.reduce((sum, i) => sum + i.qty * i.unitPrice, 0);
+  const totalDelivered = items.reduce(
+    (sum, i) => sum + i.deliveredQty * i.unitPrice,
+    0,
+  );
+  return {
+    id: order.id,
+    code: order.code,
+    payment: order.payment,
+    paid: order.paid,
+    cancelled: order.cancelled,
+    items,
+    totalOrdered,
+    totalDelivered,
+    fullyDelivered: totalOrdered > 0 && totalDelivered === totalOrdered,
+    fullyReady: items
+      .filter((i) => i.category === "comida")
+      .every((i) => i.ready),
+  };
+}
+
 // Carga todo el estado del panel en una sola pasada de orders + items:
 // pedidos por cobrar, historial (entregados/cancelados) y líneas del kanban.
 export function listPanelData(): {
@@ -162,42 +204,13 @@ export function listPanelData(): {
   const itemsByOrder = new Map<number, PanelItem[]>();
   for (const item of allItems) {
     const list = itemsByOrder.get(item.orderId) ?? [];
-    list.push({
-      id: item.id,
-      orderId: item.orderId,
-      productName: item.productName,
-      category: item.category,
-      unitPrice: item.unitPrice,
-      qty: item.qty,
-      ready: item.ready,
-      started: item.started,
-      deliveredQty: item.deliveredQty,
-      options: item.options ?? {},
-    });
+    list.push(toPanelItem(item));
     itemsByOrder.set(item.orderId, list);
   }
 
   for (const order of allOrders) {
     const items = itemsByOrder.get(order.id) ?? [];
-    const totalOrdered = items.reduce((sum, i) => sum + i.qty * i.unitPrice, 0);
-    const totalDelivered = items.reduce(
-      (sum, i) => sum + i.deliveredQty * i.unitPrice,
-      0,
-    );
-    const comidaItems = items.filter((i) => i.category === "comida");
-    const fullyReady = comidaItems.every((i) => i.ready);
-    const panel: PanelOrder = {
-      id: order.id,
-      code: order.code,
-      payment: order.payment,
-      paid: order.paid,
-      cancelled: order.cancelled,
-      items,
-      totalOrdered,
-      totalDelivered,
-      fullyDelivered: totalOrdered > 0 && totalDelivered === totalOrdered,
-      fullyReady,
-    };
+    const panel = toPanelOrder(order, items);
 
     // El kanban de líneas solo muestra pedidos pagados y no cancelados,
     // con sus líneas pendientes de entrega. Bebidas van directo a "Listo".
@@ -228,6 +241,28 @@ export function listPanelData(): {
     else if (!order.paid) unpaid.push(panel);
   }
   return { unpaid, delivered, cancelled, lines };
+}
+
+// Busca un pedido por su código para el panel de pagos. Devuelve el pedido
+// pendiente de cobro, o el motivo por el que no está pendiente.
+export function lookupOrderForPayment(code: string): PaymentLookup {
+  const normalized = code.trim().toUpperCase();
+  if (!/^[A-Z0-9]{4}$/.test(normalized)) return { status: "inexistente" };
+  const order = db
+    .select()
+    .from(orders)
+    .where(eq(orders.code, normalized))
+    .get();
+  if (!order) return { status: "inexistente" };
+  if (order.cancelled) return { status: "cancelado" };
+  if (order.paid) return { status: "pagado" };
+  const items = db
+    .select()
+    .from(orderItems)
+    .where(eq(orderItems.orderId, order.id))
+    .all()
+    .map(toPanelItem);
+  return { status: "pendiente", order: toPanelOrder(order, items) };
 }
 
 export function confirmPayment(orderId: number): void {

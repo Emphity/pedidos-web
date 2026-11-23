@@ -47,7 +47,7 @@ src/
 │   ├── kanban-board.tsx      # Tablero kanban de pedidos (staff)
 │   ├── order-form.tsx        # Formulario de pedido (cliente)
 │   ├── panel.tsx             # Panel de mozo: form + kanban
-│   ├── payments-panel.tsx    # Confirmación de pagos
+│   ├── payments-panel.tsx    # Confirmación de pagos (búsqueda por código)
 │   ├── pedir-client.tsx      # Cliente de la vista /pedir (persistencia local)
 │   ├── pin-login.tsx         # Login por PIN
 │   └── staff-tabs.tsx        # Tabs de navegación staff

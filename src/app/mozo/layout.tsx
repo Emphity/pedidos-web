@@ -32,7 +32,7 @@ export default async function MozoLayout({
                 Fiesta de Promesas · Batallón 11
               </p>
               <h1 className="text-2xl font-bold tracking-tight">
-                Panel de mozos
+                Panel de administración de pedidos
               </h1>
             </div>
           </div>

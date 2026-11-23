@@ -2,7 +2,7 @@
 
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
-import type { ClientOrderState } from "@/lib/types";
+import type { ClientOrderState, PaymentLookup } from "@/lib/types";
 import {
   checkPin,
   endStaffSession,
@@ -18,6 +18,7 @@ import {
   deliverWholeOrder,
   cancelOrder,
   confirmPayment,
+  lookupOrderForPayment,
   startItemPreparing,
   markItemReady,
   getOrderStates,
@@ -151,6 +152,24 @@ export async function confirmPaymentAction(
   orderId: number,
 ): Promise<ActionResult> {
   return staffAction(() => confirmPayment(orderId));
+}
+
+export type OrderLookupResult =
+  | PaymentLookup
+  | { status: "error"; error: string };
+
+// Busca un pedido por su código para el panel de pagos (solo staff).
+export async function lookupOrderAction(
+  code: unknown,
+): Promise<OrderLookupResult> {
+  try {
+    if (!(await assertStaff())) {
+      return { status: "error", error: SESSION_EXPIRED };
+    }
+    return lookupOrderForPayment(String(code));
+  } catch (error) {
+    return { status: "error", error: fail(error).error };
+  }
 }
 
 export async function startItemPreparingAction(

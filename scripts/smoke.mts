@@ -20,6 +20,7 @@ const {
   deliverWholeOrder,
   cancelOrder,
   confirmPayment,
+  lookupOrderForPayment,
   startItemPreparing,
   markItemReady,
   getOrderStates,
@@ -262,6 +263,59 @@ expect("25h. kanban: las bebidas aparecen en Listo", kanban3.ready.some((l) => l
 
 const allOrders = db.select().from(orders).all();
 expect("26. hay 5 pedidos totales", allOrders.length === 5);
+
+// 14. búsqueda por código para el panel de pagos
+const unpaidEfectivo = tryOrder({
+  payment: "efectivo",
+  lines: [{ productId: coca.id, qty: 2, options: {} }],
+});
+if (!unpaidEfectivo.ok) process.exit(1);
+const unpaidTransfer = tryOrder({
+  payment: "transferencia",
+  lines: [{ productId: carne.id, qty: 1, options: {} }],
+});
+if (!unpaidTransfer.ok) process.exit(1);
+
+const foundEfectivo = lookupOrderForPayment(unpaidEfectivo.result.code);
+expect(
+  "27a. búsqueda encuentra pedido impago en efectivo",
+  foundEfectivo.status === "pendiente" &&
+    foundEfectivo.order.code === unpaidEfectivo.result.code &&
+    foundEfectivo.order.payment === "efectivo" &&
+    foundEfectivo.order.totalOrdered === 3000,
+);
+expect(
+  "27b. búsqueda ignora mayúsculas/minúsculas",
+  lookupOrderForPayment(unpaidEfectivo.result.code.toLowerCase()).status ===
+    "pendiente",
+);
+const foundTransfer = lookupOrderForPayment(unpaidTransfer.result.code);
+expect(
+  "27c. búsqueda detecta pedido de transferencia",
+  foundTransfer.status === "pendiente" &&
+    foundTransfer.order.payment === "transferencia",
+);
+// El "1" no existe en el alfabeto de códigos: nunca colisiona.
+expect(
+  "27d. búsqueda de código inexistente",
+  lookupOrderForPayment("1ABC").status === "inexistente",
+);
+expect(
+  "27e. búsqueda de código incompleto",
+  lookupOrderForPayment("AB").status === "inexistente",
+);
+
+confirmPayment(unpaidEfectivo.result.id);
+expect(
+  "27f. pedido cobrado no figura como pendiente",
+  lookupOrderForPayment(unpaidEfectivo.result.code).status === "pagado",
+);
+
+cancelOrder(unpaidTransfer.result.id);
+expect(
+  "27g. pedido cancelado se informa",
+  lookupOrderForPayment(unpaidTransfer.result.code).status === "cancelado",
+);
 
 for (const suffix of ["", "-wal", "-shm"]) {
   try {

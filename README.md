@@ -27,7 +27,7 @@ La página resuelve esto al
 2. **Pedido** — se valida con Zod y se registra vía Server Action (rate-limited). Las tablas viven en SQLite, accedidas con Drizzle ORM.
 3. **Staff** — ingresa a [`/mozo`](http://localhost:3000/mozo) con login por PIN:
    - **Panel de pedidos**: tablero kanban (En espera / En preparación / Listo) para avanzar cada pedido.
-   - **Panel de pagos**: confirma los pagos pendientes, separados por medio de pago (efectivo / transferencia).
+   - **Panel de pagos**: separado por medio de pago (efectivo / transferencia); se busca el pedido por su código de 4 caracteres para confirmar el cobro o cancelarlo.
 4. **Tiempo real** — las vistas del staff y del cliente se actualizan vía SSE ([`/api/events`](http://localhost:3000/api/events)), con `AutoRefresh` como fallback.
 
 ## Stack tecnológico
@@ -118,11 +118,11 @@ scripts/  # Seed de la base y test de humo
 - [x] Panel de staff con vista kanban (columnas En espera / En preparación / Listo)
 - [x] Actualización en tiempo real vía SSE con `AutoRefresh` como fallback
 - [x] Persistencia local + en servidor del estado del pedido del cliente
+- [x] Simplificación panel de pagos: buscador por código de 4 caracteres en vez de mostrar todas las tarjetas
 
 ### Activo
 - [ ] Mejoras del panel de staff
   - [ ] Gestión visual en el tablero kanban (<span style="display: inline-block; width: 10px; height: 10px; background-color: yellow;"></span> = mayonesa, <span style="display: inline-block; width: 10px; height: 10px; background-color: red; border-radius: 50%;"></span>= tomate, etc. Y/o usar emojis: 🍅,🥬)
-  - [ ] Simplificación panel de pagos para que no sea tan abrumador (overwhelming).
   - [ ] Eliminar botones de kanban y que las tarjetas sean "arrastrables". (Esperando análisis)
 
 ### Planeado
