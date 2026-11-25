@@ -2,184 +2,227 @@
 
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
-import type { ClientOrderState, PaymentLookup } from "@/lib/types";
+import type {
+  ActionResult,
+  ClientOrderView,
+  PlaceOrderInput,
+  PlaceOrderResult,
+  StaffRole,
+  StaffSession,
+} from "@/lib/types";
 import {
-  checkPin,
+  ROLE_HOME,
   endStaffSession,
-  isStaff,
+  getStaffSession,
+  loginWithPin,
   startStaffSession,
 } from "@/lib/session";
 import { rateLimit } from "@/lib/rate-limit";
 import { publish } from "@/lib/events";
 import {
-  createOrder,
-  placeOrderSchema,
-  deliverUnit,
-  deliverWholeOrder,
+  UserError,
+  acceptPayment,
   cancelOrder,
-  confirmPayment,
-  lookupOrderForPayment,
-  startItemPreparing,
-  markItemReady,
-  getOrderStates,
+  cancelOrderByToken,
+  claimOrder,
+  createOrder,
+  deliverOrder,
+  getOrdersByTokens,
+  isUuid,
+  markReady,
+  rejectPayment,
+  releaseOrder,
+  resubmitTransfer,
+  setProductAvailability,
+  undoDeliverOrder,
 } from "@/lib/orders";
 
-export type ActionResult =
-  | { ok: true; code: string }
-  | { ok: false; error: string };
+export type LoginState = { error?: string; redirectTo?: string };
 
-export type LoginState = { error?: string };
-
-const SESSION_EXPIRED = "Sesión vencida, ingresá de nuevo";
+const GENERIC_ERROR = "Algo salió mal, probá de nuevo en unos segundos";
+const SESSION_EXPIRED = "Tu sesión venció, ingresá de nuevo con tu PIN";
 
 async function clientKey(scope: string): Promise<string> {
   const store = await headers();
   const forwarded = store.get("x-forwarded-for") ?? "";
-  const ip = forwarded.split(",")[0]?.trim();
+  const ip = forwarded.split(",")[0]?.trim() || store.get("x-real-ip") || "local";
   const ua = store.get("user-agent") ?? "";
-  return `${scope}:${ip ?? "local"}:${ua.slice(0, 40)}`;
+  return `${scope}:${ip}:${ua.slice(0, 40)}`;
 }
 
-function fail(error: unknown): { ok: false; error: string } {
-  if (error instanceof Error && error.message) {
-    return { ok: false, error: error.message };
+function failure(error: unknown): { ok: false; error: string } {
+  if (error instanceof UserError) return { ok: false, error: error.message };
+  console.error("[actions]", error);
+  return { ok: false, error: GENERIC_ERROR };
+}
+
+// Todas las vistas del staff y la pantalla pública dependen de los pedidos.
+function revalidateViews(): void {
+  for (const path of ["/finanzas", "/cocina", "/mostrador", "/pantalla", "/staff"]) {
+    revalidatePath(path);
   }
-  return { ok: false, error: "Algo salió mal, probá de nuevo" };
 }
 
-// Revalida todas las vistas del staff (panel y confirmación de pagos).
-function revalidateStaffViews() {
-  revalidatePath("/mozo");
-  revalidatePath("/mozo/pagos");
-}
-
-export async function placeOrderAction(
-  input: unknown,
-): Promise<ActionResult> {
+// ---------------------------------------------------------------------
+// Cliente (sin cuenta, identificado por token)
+// ---------------------------------------------------------------------
+export async function placeOrderAction(input: PlaceOrderInput): Promise<PlaceOrderResult> {
   try {
-    if (!(await rateLimit(await clientKey("order"), 10, 60_000))) {
-      return { ok: false, error: "Demasiados pedidos seguidos, esperá un momento" };
+    if (!rateLimit(await clientKey("order"), 6, 60_000)) {
+      return { ok: false, error: "Mandaste varios pedidos seguidos, esperá un minuto y probá de nuevo" };
     }
-    const parsed = placeOrderSchema.safeParse(input);
-    if (!parsed.success) {
-      return { ok: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos" };
-    }
-    const placed = createOrder(parsed.data);
-    revalidateStaffViews();
+    const placed = await createOrder(input);
+    revalidateViews();
     publish();
-    return { ok: true, code: placed.code };
+    return { ok: true, token: placed.token, number: placed.number };
   } catch (error) {
-    return fail(error);
+    return failure(error);
   }
 }
 
-export async function savedStateAction(
-  codes: unknown,
-): Promise<Record<string, ClientOrderState>> {
+export async function trackOrdersAction(
+  tokens: string[],
+): Promise<Record<string, ClientOrderView | null>> {
   try {
-    if (!(await rateLimit(await clientKey("state"), 120, 60_000))) {
-      return {};
-    }
-    if (!Array.isArray(codes)) return {};
-    return getOrderStates(codes.map(String));
-  } catch {
+    if (!rateLimit(await clientKey("track"), 240, 60_000)) return {};
+    if (!Array.isArray(tokens)) return {};
+    const valid = tokens
+      .filter((t): t is string => typeof t === "string" && isUuid(t))
+      .slice(0, 10);
+    return await getOrdersByTokens(valid);
+  } catch (error) {
+    console.error("[actions] trackOrders", error);
     return {};
   }
 }
 
-export async function loginAction(
-  _prev: LoginState,
-  formData: FormData,
-): Promise<LoginState> {
+export async function resubmitTransferAction(
+  token: string,
+  transferName: string,
+): Promise<ActionResult> {
   try {
-    if (!(await rateLimit(await clientKey("pin"), 5, 60_000))) {
-      return { error: "Esperá un momento y volvé a probar" };
+    if (!rateLimit(await clientKey("resubmit"), 20, 60_000)) {
+      return { ok: false, error: "Demasiados intentos, esperá un momento" };
+    }
+    await resubmitTransfer(String(token), String(transferName ?? ""));
+    revalidateViews();
+    publish();
+    return { ok: true };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function cancelMyOrderAction(token: string): Promise<ActionResult> {
+  try {
+    if (!rateLimit(await clientKey("cancel"), 20, 60_000)) {
+      return { ok: false, error: "Demasiados intentos, esperá un momento" };
+    }
+    await cancelOrderByToken(String(token));
+    revalidateViews();
+    publish();
+    return { ok: true };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+// ---------------------------------------------------------------------
+// Sesión del staff
+// ---------------------------------------------------------------------
+function safeNext(next: unknown): string | null {
+  if (typeof next !== "string") return null;
+  if (!next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return null;
+  return next;
+}
+
+export async function loginAction(_prev: LoginState, formData: FormData): Promise<LoginState> {
+  try {
+    // Tope por cliente + tope global (X-Forwarded-For se puede falsear).
+    if (
+      !rateLimit(await clientKey("pin"), 6, 60_000) ||
+      !rateLimit("pin:global", 30, 60_000)
+    ) {
+      return { error: "Probaste muchas veces, esperá un minuto y volvé a intentar" };
     }
     const pin = String(formData.get("pin") ?? "");
-    if (!checkPin(pin)) {
-      return { error: "PIN incorrecto" };
-    }
-  } catch {
-    return { error: "No se pudo validar el PIN" };
+    if (!pin.trim()) return { error: "Ingresá tu PIN" };
+    const session = await loginWithPin(pin);
+    if (!session) return { error: "PIN incorrecto, revisalo y probá de nuevo" };
+    await startStaffSession(session);
+    revalidateViews();
+    return { redirectTo: safeNext(formData.get("next")) ?? ROLE_HOME[session.role] };
+  } catch (error) {
+    console.error("[actions] login", error);
+    return { error: "No pudimos validar el PIN, probá de nuevo en unos segundos" };
   }
-  await startStaffSession();
-  revalidateStaffViews();
-  return {};
 }
 
 export async function logoutAction(): Promise<void> {
   await endStaffSession();
-  revalidateStaffViews();
+  revalidateViews();
 }
 
-async function assertStaff(): Promise<boolean> {
-  if (!(await isStaff())) return false;
-  if (!(await rateLimit(await clientKey("staff"), 120, 60_000))) return false;
-  return true;
-}
-
-// Envuelve una mutación de staff: valida sesión, ejecuta, revalida las
-// vistas del panel y publica el evento de actualización.
-async function staffAction(mutate: () => void): Promise<ActionResult> {
+// ---------------------------------------------------------------------
+// Acciones del staff: sesión + rol (admin pasa) + auditoría por nombre
+// ---------------------------------------------------------------------
+async function staffAction(
+  roles: StaffRole[],
+  run: (session: StaffSession) => Promise<void>,
+): Promise<ActionResult> {
   try {
-    if (!(await assertStaff())) {
-      return { ok: false, error: SESSION_EXPIRED };
+    const session = await getStaffSession();
+    if (!session) return { ok: false, error: SESSION_EXPIRED };
+    if (session.role !== "admin" && !roles.includes(session.role)) {
+      return { ok: false, error: "Tu usuario no tiene permiso para hacer esto" };
     }
-    mutate();
-    revalidateStaffViews();
+    if (!rateLimit(`staff:${session.userId}`, 240, 60_000)) {
+      return { ok: false, error: "Demasiadas acciones seguidas, esperá un momento" };
+    }
+    await run(session);
+    revalidateViews();
     publish();
-    return { ok: true, code: "" };
+    return { ok: true };
   } catch (error) {
-    return fail(error);
+    return failure(error);
   }
 }
 
-export async function deliverUnitAction(itemId: number): Promise<ActionResult> {
-  return staffAction(() => deliverUnit(itemId));
+export async function acceptPaymentAction(orderId: number): Promise<ActionResult> {
+  return staffAction(["finanzas"], (s) => acceptPayment(orderId, s.name));
 }
 
-export async function deliverWholeOrderAction(
-  orderId: number,
-): Promise<ActionResult> {
-  return staffAction(() => deliverWholeOrder(orderId));
+export async function rejectPaymentAction(orderId: number, reason: string): Promise<ActionResult> {
+  return staffAction(["finanzas"], (s) => rejectPayment(orderId, reason, s.name));
+}
+
+export async function claimOrderAction(orderId: number, cookName: string): Promise<ActionResult> {
+  return staffAction(["cocina"], (s) => claimOrder(orderId, cookName, s.name));
+}
+
+export async function releaseOrderAction(orderId: number): Promise<ActionResult> {
+  return staffAction(["cocina"], (s) => releaseOrder(orderId, s.name));
+}
+
+export async function markReadyAction(orderId: number): Promise<ActionResult> {
+  return staffAction(["cocina"], (s) => markReady(orderId, s.name));
+}
+
+export async function deliverOrderAction(orderId: number): Promise<ActionResult> {
+  return staffAction(["mostrador"], (s) => deliverOrder(orderId, s.name));
+}
+
+export async function undoDeliverAction(orderId: number): Promise<ActionResult> {
+  return staffAction(["mostrador"], (s) => undoDeliverOrder(orderId, s.name));
 }
 
 export async function cancelOrderAction(orderId: number): Promise<ActionResult> {
-  return staffAction(() => cancelOrder(orderId));
+  return staffAction(["finanzas"], (s) => cancelOrder(orderId, s.name));
 }
 
-export async function confirmPaymentAction(
-  orderId: number,
+export async function setProductAvailabilityAction(
+  productId: number,
+  available: boolean,
 ): Promise<ActionResult> {
-  return staffAction(() => confirmPayment(orderId));
-}
-
-export type OrderLookupResult =
-  | PaymentLookup
-  | { status: "error"; error: string };
-
-// Busca un pedido por su código para el panel de pagos (solo staff).
-export async function lookupOrderAction(
-  code: unknown,
-): Promise<OrderLookupResult> {
-  try {
-    if (!(await assertStaff())) {
-      return { status: "error", error: SESSION_EXPIRED };
-    }
-    return lookupOrderForPayment(String(code));
-  } catch (error) {
-    return { status: "error", error: fail(error).error };
-  }
-}
-
-export async function startItemPreparingAction(
-  itemId: number,
-): Promise<ActionResult> {
-  return staffAction(() => startItemPreparing(itemId));
-}
-
-export async function markItemReadyAction(
-  itemId: number,
-): Promise<ActionResult> {
-  return staffAction(() => markItemReady(itemId));
+  return staffAction(["finanzas"], () => setProductAvailability(productId, Boolean(available)));
 }

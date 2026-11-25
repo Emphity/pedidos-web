@@ -1,0 +1,13 @@
+{
+  "name": "Pedidos — Fiesta de Promesas",
+  "short_name": "Pedidos",
+  "start_url": "/pedir",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b1220",
+  "theme_color": "#0b1220",
+  "lang": "es-AR",
+  "icons": [
+    { "src": "/logo-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

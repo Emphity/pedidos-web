@@ -1,12 +1,8 @@
 # Plan / pendientes
 
-## Gestión visual del panel de mozos — ✅ Implementado
-
-El panel de mozos ya tiene la vista kanban (`src/components/kanban-board.tsx`):
-columnas "En espera", "En preparación" y "Listo", botones grandes para avanzar
-y actualización en tiempo real vía SSE (`/api/events`) con `AutoRefresh` como
-fallback.
-
 ## Ideas abiertas
 
-- Panel de pagos: mismos indicadores visuales (badges por mesa/medio de pago).
+- Web Push (VAPID) para avisar "pedido listo" aunque el navegador del cliente esté cerrado.
+- Devolver stock al rechazar un pago (hoy se devuelve recién al cancelar).
+- Pedir confirmación al aceptar un pago con el atajo de teclado `A` en `/finanzas`.
+- En cocina, limitar "Soltar" y "Marcar listo" a quien tomó el pedido.

@@ -1,6 +1,7 @@
 import { subscribe } from "@/lib/events";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
 
 export async function GET(request: Request): Promise<Response> {
   const encoder = new TextEncoder();
