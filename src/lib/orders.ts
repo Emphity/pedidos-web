@@ -1,525 +1,640 @@
 import "server-only";
-import { eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "./db";
-import { orders, orderItems, products } from "./schema";
-import { randomCode } from "./codes";
-import { lineLabel } from "./format";
+import { sql, withActor, type Sql } from "@/lib/db";
+import { PG_INT4_ARRAY, PG_INT8_ARRAY, PG_TEXT_ARRAY, PG_UUID_ARRAY } from "@/lib/pg-types";
 import type {
-  ClientOrderState,
-  PanelItem,
-  PanelLine,
-  PanelOrder,
-  PaymentLookup,
-} from "./types";
+  CatalogItem,
+  Category,
+  ClientOrderView,
+  OrderLine,
+  OrderStatus,
+  PaymentMethod,
+  StaffOrder,
+} from "@/lib/types";
 
-export const placeOrderSchema = z.object({
-  payment: z.enum(["efectivo", "transferencia"]),
-  lines: z
-    .array(
-      z.object({
-        productId: z.number().int().positive(),
-        qty: z.number().int().min(1).max(50),
-        options: z.record(z.string(), z.boolean()).default({}),
-      }),
-    )
-    .min(1, "Elegí al menos un producto")
-    .max(30),
-});
+// Todo el acceso a datos de pedidos. Server-only, async, SQL sobre `pedidos.*`.
+// La base impone la máquina de estados con un trigger; acá cada transición
+// además filtra por el estado esperado para dar errores claros.
 
-export type PlaceOrderInput = z.infer<typeof placeOrderSchema>;
+// Error con mensaje apto para mostrar tal cual al usuario.
+export class UserError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UserError";
+  }
+}
 
-export type PlacedOrder = { code: string; id: number };
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function createOrder(input: PlaceOrderInput): PlacedOrder {
-  return db.transaction((runningTx) => {
-    const productIds = [...new Set(input.lines.map((l) => l.productId))];
-    const catalog = runningTx
-      .select()
-      .from(products)
-      .where(inArray(products.id, productIds))
-      .all();
+export function isUuid(value: string): boolean {
+  return UUID_RE.test(value);
+}
 
-    const missing = productIds.filter((id) => !catalog.some((p) => p.id === id));
-    if (missing.length > 0) {
-      throw new Error("Hay productos que ya no están en la carta");
-    }
+// ---------------------------------------------------------------------
+// Validación del pedido
+// ---------------------------------------------------------------------
+const optionList = z
+  .array(z.string().trim().min(1).max(60))
+  .max(20)
+  .transform((list) => [...new Set(list)]);
 
-    const unavailable = catalog.filter((p) => !p.available || p.stock <= 0);
-    if (unavailable.length > 0) {
-      throw new Error(
-        `Lo sentimos, se agotó: ${unavailable.map((p) => p.name).join(", ")}`,
-      );
-    }
-
-    const needed = new Map<number, number>();
-    for (const line of input.lines) {
-      needed.set(line.productId, (needed.get(line.productId) ?? 0) + line.qty);
-    }
-    const exceeded = catalog.filter((p) => p.stock < (needed.get(p.id) ?? 0));
-    if (exceeded.length > 0) {
-      throw new Error(
-        `Solo queda(n) ${exceeded
-          .map((p) => `${p.name} (${p.stock})`)
-          .join(", ")}`,
-      );
-    }
-
-    for (const product of catalog) {
-      const qty = needed.get(product.id) ?? 0;
-      if (qty > 0) {
-        runningTx
-          .update(products)
-          .set({ stock: sql`${products.stock} - ${qty}` })
-          .where(eq(products.id, product.id))
-          .run();
-      }
-    }
-
-    let code = "";
-    for (let attempt = 0; attempt < 50; attempt++) {
-      const candidate = randomCode();
-      const exists = runningTx
-        .select({ id: orders.id })
-        .from(orders)
-        .where(eq(orders.code, candidate))
-        .get();
-      if (!exists) {
-        code = candidate;
-        break;
-      }
-    }
-    if (!code) throw new Error("No se pudo generar el código del pedido");
-
-    const inserted = runningTx
-      .insert(orders)
-      .values({
-        code,
-        payment: input.payment,
-      })
-      .returning()
-      .get();
-
-    runningTx
-      .insert(orderItems)
-      .values(
-        input.lines.map((line) => {
-          const product = catalog.find((p) => p.id === line.productId)!;
-          const known = new Set(product.toppings);
-          const options = Object.fromEntries(
-            Object.entries(line.options ?? {}).filter(([key]) => known.has(key)),
-          );
-          return {
-            orderId: inserted.id,
-            productId: line.productId,
-            productName: product.name,
-            category: product.category,
-            unitPrice: product.price,
-            qty: line.qty,
-            ready: product.category === "bebida",
-            options,
-          };
+export const placeOrderSchema = z
+  .object({
+    customerName: z
+      .string()
+      .trim()
+      .min(1, "Poné tu nombre para que te llamemos")
+      .max(60, "El nombre es muy largo (máximo 60 letras)"),
+    tableLabel: z.string().trim().max(40, "La mesa es muy larga").optional(),
+    payment: z.enum(["efectivo", "transferencia"], "Elegí cómo vas a pagar"),
+    transferName: z.string().trim().max(80, "El nombre del titular es muy largo").optional(),
+    lines: z
+      .array(
+        z.object({
+          productId: z.number().int().positive(),
+          qty: z
+            .number("Cantidad inválida")
+            .int("Cantidad inválida")
+            .min(1, "La cantidad mínima es 1")
+            .max(50, "La cantidad máxima por producto es 50"),
+          removed: optionList.default([]),
+          added: optionList.default([]),
+          notes: z.string().trim().max(140, "La nota es muy larga (máximo 140 letras)").default(""),
         }),
       )
-      .run();
-
-    return { code: inserted.code, id: inserted.id };
+      .min(1, "Elegí al menos un producto")
+      .max(30, "Demasiados productos en un pedido (máximo 30 líneas)"),
+  })
+  .superRefine((value, ctx) => {
+    if (value.payment === "transferencia" && !value.transferName) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["transferName"],
+        message: "Poné el nombre del titular de la cuenta que transfiere",
+      });
+    }
   });
-}
 
-export function listCatalog() {
-  return db
-    .select()
-    .from(products)
-    .orderBy(products.available, products.id)
-    .all();
-}
+export const transferNameSchema = z
+  .string()
+  .trim()
+  .min(1, "Poné el nombre del titular de la cuenta que transfiere")
+  .max(80, "El nombre del titular es muy largo");
 
-function toPanelItem(item: typeof orderItems.$inferSelect): PanelItem {
+// ---------------------------------------------------------------------
+// Filas y mapeos
+// ---------------------------------------------------------------------
+type OrderRow = {
+  id: number;
+  number: number;
+  token: string;
+  table_label: string | null;
+  customer_name: string;
+  payment: PaymentMethod;
+  transfer_name: string | null;
+  total: number;
+  status: OrderStatus;
+  verified_by: string | null;
+  rejection_reason: string | null;
+  claimed_by: string | null;
+  created_at: Date;
+  updated_at: Date;
+  paid_at: Date | null;
+  claimed_at: Date | null;
+  ready_at: Date | null;
+  delivered_at: Date | null;
+};
+
+type ItemRow = {
+  id: number;
+  order_id: number;
+  product_name: string;
+  category: Category;
+  unit_price: number;
+  qty: number;
+  removed: string[];
+  added: string[];
+  notes: string;
+};
+
+const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
+
+function toLine(r: ItemRow): OrderLine {
   return {
-    id: item.id,
-    orderId: item.orderId,
-    productName: item.productName,
-    category: item.category,
-    unitPrice: item.unitPrice,
-    qty: item.qty,
-    ready: item.ready,
-    started: item.started,
-    deliveredQty: item.deliveredQty,
-    options: item.options ?? {},
+    id: r.id,
+    productName: r.product_name,
+    category: r.category,
+    unitPrice: r.unit_price,
+    qty: r.qty,
+    removed: r.removed,
+    added: r.added,
+    notes: r.notes,
   };
 }
 
-// Arma la vista de un pedido para los paneles del staff.
-function toPanelOrder(
-  order: typeof orders.$inferSelect,
-  items: PanelItem[],
-): PanelOrder {
-  const totalOrdered = items.reduce((sum, i) => sum + i.qty * i.unitPrice, 0);
-  const totalDelivered = items.reduce(
-    (sum, i) => sum + i.deliveredQty * i.unitPrice,
-    0,
-  );
-  return {
-    id: order.id,
-    code: order.code,
-    payment: order.payment,
-    paid: order.paid,
-    cancelled: order.cancelled,
-    items,
-    totalOrdered,
-    totalDelivered,
-    fullyDelivered: totalOrdered > 0 && totalDelivered === totalOrdered,
-    fullyReady: items
-      .filter((i) => i.category === "comida")
-      .every((i) => i.ready),
-  };
-}
-
-// Carga todo el estado del panel en una sola pasada de orders + items:
-// pedidos por cobrar, historial (entregados/cancelados) y líneas del kanban.
-export function listPanelData(): {
-  unpaid: PanelOrder[];
-  delivered: PanelOrder[];
-  cancelled: PanelOrder[];
-  lines: {
-    waiting: PanelLine[];
-    preparing: PanelLine[];
-    ready: PanelLine[];
-  };
-} {
-  const unpaid: PanelOrder[] = [];
-  const delivered: PanelOrder[] = [];
-  const cancelled: PanelOrder[] = [];
-  const lines = {
-    waiting: [] as PanelLine[],
-    preparing: [] as PanelLine[],
-    ready: [] as PanelLine[],
-  };
-
-  const allOrders = db.select().from(orders).all();
-  if (allOrders.length === 0) return { unpaid, delivered, cancelled, lines };
-  const allItems = db.select().from(orderItems).all();
-
-  const itemsByOrder = new Map<number, PanelItem[]>();
-  for (const item of allItems) {
-    const list = itemsByOrder.get(item.orderId) ?? [];
-    list.push(toPanelItem(item));
-    itemsByOrder.set(item.orderId, list);
+async function loadLines(db: Sql, orderIds: number[]): Promise<Map<number, OrderLine[]>> {
+  const map = new Map<number, OrderLine[]>();
+  if (orderIds.length === 0) return map;
+  const rows = await db<ItemRow[]>`
+    select id, order_id, product_name, category::text as category, unit_price, qty,
+           removed, added, notes
+    from pedidos.order_items
+    where order_id = any(${db.array(orderIds, PG_INT8_ARRAY)}::bigint[])
+    order by id
+  `;
+  for (const r of rows) {
+    const list = map.get(r.order_id) ?? [];
+    list.push(toLine(r));
+    map.set(r.order_id, list);
   }
-
-  for (const order of allOrders) {
-    const items = itemsByOrder.get(order.id) ?? [];
-    const panel = toPanelOrder(order, items);
-
-    // El kanban de líneas solo muestra pedidos pagados y no cancelados,
-    // con sus líneas pendientes de entrega. Bebidas van directo a "Listo".
-    if (order.paid && !order.cancelled) {
-      for (const item of items) {
-        if (item.deliveredQty >= item.qty) continue;
-        const line: PanelLine = {
-          id: item.id,
-          orderId: item.orderId,
-          orderCode: order.code,
-          productName: item.productName,
-          category: item.category,
-          qty: item.qty,
-          ready: item.ready,
-          started: item.started,
-          deliveredQty: item.deliveredQty,
-          options: item.options,
-        };
-        if (item.category === "bebida" || item.ready) lines.ready.push(line);
-        else if (item.started) lines.preparing.push(line);
-        else lines.waiting.push(line);
-      }
-    }
-
-    // Por cobrar → Entregado → Cancelado (el kanban cubre el resto de estados).
-    if (order.cancelled) cancelled.push(panel);
-    else if (panel.fullyDelivered) delivered.push(panel);
-    else if (!order.paid) unpaid.push(panel);
-  }
-  return { unpaid, delivered, cancelled, lines };
+  return map;
 }
 
-// Busca un pedido por su código para el panel de pagos. Devuelve el pedido
-// pendiente de cobro, o el motivo por el que no está pendiente.
-export function lookupOrderForPayment(code: string): PaymentLookup {
-  const normalized = code.trim().toUpperCase();
-  if (!/^[A-Z0-9]{4}$/.test(normalized)) return { status: "inexistente" };
-  const order = db
-    .select()
-    .from(orders)
-    .where(eq(orders.code, normalized))
-    .get();
-  if (!order) return { status: "inexistente" };
-  if (order.cancelled) return { status: "cancelado" };
-  if (order.paid) return { status: "pagado" };
-  const items = db
-    .select()
-    .from(orderItems)
-    .where(eq(orderItems.orderId, order.id))
-    .all()
-    .map(toPanelItem);
-  return { status: "pendiente", order: toPanelOrder(order, items) };
+const orderColumns = () => sql`
+  id, number, token, table_label, customer_name, payment::text as payment, transfer_name,
+  total, status::text as status, verified_by, rejection_reason, claimed_by, created_at,
+  updated_at, paid_at, claimed_at, ready_at, delivered_at
+`;
+
+// ---------------------------------------------------------------------
+// Lecturas
+// ---------------------------------------------------------------------
+type ProductRow = {
+  id: number;
+  name: string;
+  description: string;
+  price: number;
+  category: Category;
+  ingredients: string[];
+  extras: string[];
+  stock: number;
+  available: boolean;
+};
+
+export async function listCatalog(): Promise<CatalogItem[]> {
+  const rows = await sql<ProductRow[]>`
+    select id, name, description, price, category::text as category,
+           ingredients, extras, stock, available
+    from pedidos.products
+    order by sort, id
+  `;
+  return rows.map((p) => ({
+    id: p.id,
+    name: p.name,
+    description: p.description,
+    price: p.price,
+    category: p.category,
+    ingredients: p.ingredients,
+    extras: p.extras,
+    stock: p.stock,
+    available: p.available,
+  }));
 }
 
-export function confirmPayment(orderId: number): void {
-  db.transaction((runningTx) => {
-    const order = runningTx
-      .select()
-      .from(orders)
-      .where(eq(orders.id, orderId))
-      .get();
-    if (!order) throw new Error("Pedido inexistente");
-    if (order.cancelled) throw new Error("El pedido fue cancelado");
-    if (order.paid) return;
-    runningTx
-      .update(orders)
-      .set({ paid: true })
-      .where(eq(orders.id, orderId))
-      .run();
-  });
+export async function listStaffOrders(
+  statuses: OrderStatus[],
+  opts: { limit?: number; order?: "asc" | "desc" } = {},
+): Promise<StaffOrder[]> {
+  if (statuses.length === 0) return [];
+  const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 200), 1), 1000);
+  const direction = opts.order === "desc" ? sql`desc` : sql`asc`;
+  const rows = await sql<OrderRow[]>`
+    select ${orderColumns()}
+    from pedidos.orders
+    where status::text = any(${sql.array(statuses, PG_TEXT_ARRAY)}::text[])
+    order by created_at ${direction}, id ${direction}
+    limit ${limit}
+  `;
+  const lines = await loadLines(sql, rows.map((r) => r.id));
+  return rows.map((r) => ({
+    id: r.id,
+    number: r.number,
+    tableLabel: r.table_label,
+    customerName: r.customer_name,
+    payment: r.payment,
+    transferName: r.transfer_name,
+    total: r.total,
+    status: r.status,
+    verifiedBy: r.verified_by,
+    rejectionReason: r.rejection_reason,
+    claimedBy: r.claimed_by,
+    createdAt: r.created_at.toISOString(),
+    paidAt: iso(r.paid_at),
+    claimedAt: iso(r.claimed_at),
+    readyAt: iso(r.ready_at),
+    deliveredAt: iso(r.delivered_at),
+    lines: lines.get(r.id) ?? [],
+  }));
 }
 
-export function startItemPreparing(itemId: number): void {
-  db.transaction((runningTx) => {
-    const item = runningTx
-      .select()
-      .from(orderItems)
-      .where(eq(orderItems.id, itemId))
-      .get();
-    if (!item) throw new Error("Ítem inexistente");
-    if (item.category !== "comida") {
-      throw new Error("Las bebidas no pasan por la cocina");
-    }
-    if (item.ready) {
-      throw new Error("El ítem ya está listo");
-    }
-    if (item.started) return;
-    const order = runningTx
-      .select()
-      .from(orders)
-      .where(eq(orders.id, item.orderId))
-      .get();
-    if (!order || order.cancelled) {
-      throw new Error("El pedido fue cancelado");
-    }
-    if (!order.paid) {
-      throw new Error("Confirmá el pago antes de empezar a preparar");
-    }
-    runningTx
-      .update(orderItems)
-      .set({ started: true })
-      .where(eq(orderItems.id, itemId))
-      .run();
-  });
-}
+export async function getOrdersByTokens(
+  tokens: string[],
+): Promise<Record<string, ClientOrderView | null>> {
+  const valid = [...new Set(tokens.filter(isUuid).map((t) => t.toLowerCase()))];
+  const result: Record<string, ClientOrderView | null> = {};
+  for (const t of tokens) result[t] = null;
+  if (valid.length === 0) return result;
 
-export function markItemReady(itemId: number): void {
-  db.transaction((runningTx) => {
-    const item = runningTx
-      .select()
-      .from(orderItems)
-      .where(eq(orderItems.id, itemId))
-      .get();
-    if (!item) throw new Error("Ítem inexistente");
-    if (item.category !== "comida") {
-      throw new Error("Las bebidas no pasan por la cocina");
-    }
-    if (item.ready) return;
-    if (!item.started) {
-      throw new Error("El ítem todavía no empezó a prepararse");
-    }
-    const order = runningTx
-      .select()
-      .from(orders)
-      .where(eq(orders.id, item.orderId))
-      .get();
-    if (!order || order.cancelled) {
-      throw new Error("El pedido fue cancelado");
-    }
-    if (!order.paid) {
-      throw new Error("El pedido todavía no está pagado");
-    }
-    runningTx
-      .update(orderItems)
-      .set({ ready: true })
-      .where(eq(orderItems.id, itemId))
-      .run();
-  });
-}
-
-export function deliverUnit(itemId: number): void {
-  db.transaction((runningTx) => {
-    const item = runningTx
-      .select()
-      .from(orderItems)
-      .where(eq(orderItems.id, itemId))
-      .get();
-    if (!item) throw new Error("Ítem inexistente");
-    const order = runningTx
-      .select()
-      .from(orders)
-      .where(eq(orders.id, item.orderId))
-      .get();
-    if (!order || order.cancelled) {
-      throw new Error("El pedido fue cancelado");
-    }
-    if (!order.paid) {
-      throw new Error("El pedido todavía no está pagado");
-    }
-    if (item.deliveredQty >= item.qty) {
-      throw new Error("La línea ya está completa");
-    }
-    runningTx
-      .update(orderItems)
-      .set({ deliveredQty: item.deliveredQty + 1 })
-      .where(eq(orderItems.id, itemId))
-      .run();
-  });
-}
-
-export function deliverWholeOrder(orderId: number): void {
-  db.transaction((runningTx) => {
-    const order = runningTx
-      .select()
-      .from(orders)
-      .where(eq(orders.id, orderId))
-      .get();
-    if (!order) throw new Error("Pedido inexistente");
-    if (order.cancelled) throw new Error("El pedido ya está cancelado");
-    if (!order.paid) throw new Error("El pedido todavía no está pagado");
-    runningTx
-      .update(orderItems)
-      .set({ deliveredQty: sql`${orderItems.qty}` })
-      .where(eq(orderItems.orderId, orderId))
-      .run();
-  });
-}
-
-export function cancelOrder(orderId: number): void {
-  db.transaction((runningTx) => {
-    const order = runningTx
-      .select()
-      .from(orders)
-      .where(eq(orders.id, orderId))
-      .get();
-    if (!order) throw new Error("Pedido inexistente");
-    if (order.cancelled) throw new Error("El pedido ya está cancelado");
-    const items = runningTx
-      .select()
-      .from(orderItems)
-      .where(eq(orderItems.orderId, orderId))
-      .all();
-    const pendingUnits = items.reduce(
-      (sum, item) => sum + (item.qty - item.deliveredQty),
-      0,
-    );
-    if (pendingUnits === 0) {
-      throw new Error("El pedido ya está completamente entregado");
-    }
-    for (const item of items) {
-      const pending = item.qty - item.deliveredQty;
-      if (pending > 0) {
-        const product = runningTx
-          .select()
-          .from(products)
-          .where(eq(products.id, item.productId))
-          .get();
-        if (product) {
-          runningTx
-            .update(products)
-            .set({ stock: product.stock + pending })
-            .where(eq(products.id, item.productId))
-            .run();
-        }
-      }
-    }
-    runningTx
-      .update(orders)
-      .set({ cancelled: true })
-      .where(eq(orders.id, orderId))
-      .run();
-  });
-}
-
-export function getOrderStates(
-  codes: string[],
-): Record<string, ClientOrderState> {
-  const clean = codes
-    .map((code) => code.trim().toUpperCase())
-    .filter((code) => /^[A-Z0-9]{1,10}$/.test(code));
-  const result: Record<string, ClientOrderState> = {};
-  if (clean.length === 0) return result;
-
-  const rows = db
-    .select()
-    .from(orders)
-    .where(inArray(orders.code, clean))
-    .all();
-  const orderIds = rows.map((order) => order.id);
-  const itemsByOrder = new Map<number, Array<typeof orderItems.$inferSelect>>();
-  if (orderIds.length > 0) {
-    const allItems = db
-      .select()
-      .from(orderItems)
-      .where(inArray(orderItems.orderId, orderIds))
-      .all();
-    for (const item of allItems) {
-      const list = itemsByOrder.get(item.orderId) ?? [];
-      list.push(item);
-      itemsByOrder.set(item.orderId, list);
-    }
-  }
-  for (const order of rows) {
-    const items = itemsByOrder.get(order.id) ?? [];
-
-    const readyItems: string[] = [];
-    const preparingItems: string[] = [];
-    let fullyReady = true;
-    let started = false;
-    for (const item of items) {
-      const remaining = item.qty - item.deliveredQty;
-      if (remaining <= 0) continue;
-      const label = lineLabel(item.productName, remaining, item.options ?? {});
-      if (item.category === "comida" && !item.ready) {
-        fullyReady = false;
-        if (item.started) started = true;
-        preparingItems.push(label);
-      } else {
-        // Un ítem listo ya pasó por la cocina: cuenta como empezado
-        if (item.category === "comida") started = true;
-        readyItems.push(label);
-      }
-    }
-
-    const totalQty = items.reduce((sum, i) => sum + i.qty, 0);
-    const totalDelivered = items.reduce((sum, i) => sum + i.deliveredQty, 0);
-    const fullyDelivered = totalQty > 0 && totalDelivered === totalQty;
-    result[order.code] = {
-      active: !order.cancelled && !fullyDelivered,
-      paid: order.paid,
-      started,
-      fullyReady,
-      readyItems,
-      preparingItems,
+  const rows = await sql<OrderRow[]>`
+    select ${orderColumns()}
+    from pedidos.orders
+    where token = any(${sql.array(valid, PG_UUID_ARRAY)}::uuid[])
+  `;
+  const lines = await loadLines(sql, rows.map((r) => r.id));
+  for (const r of rows) {
+    const view: ClientOrderView = {
+      token: r.token,
+      number: r.number,
+      status: r.status,
+      customerName: r.customer_name,
+      payment: r.payment,
+      total: r.total,
+      rejectionReason: r.rejection_reason,
+      claimedBy: r.claimed_by,
+      createdAt: r.created_at.toISOString(),
+      updatedAt: r.updated_at.toISOString(),
+      lines: lines.get(r.id) ?? [],
     };
-  }
-
-  const known = new Set(rows.map((order) => order.code));
-  for (const code of clean) {
-    if (!known.has(code)) {
-      result[code] = {
-        active: false,
-        paid: false,
-        started: false,
-        fullyReady: false,
-        readyItems: [],
-        preparingItems: [],
-      };
+    for (const t of tokens) {
+      if (t.toLowerCase() === r.token) result[t] = view;
     }
   }
   return result;
+}
+
+// ---------------------------------------------------------------------
+// Crear pedido
+// ---------------------------------------------------------------------
+export async function createOrder(
+  raw: unknown,
+): Promise<{ token: string; number: number }> {
+  const parsed = placeOrderSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new UserError(parsed.error.issues[0]?.message ?? "Datos inválidos");
+  }
+  const input = parsed.data;
+  const productIds = [...new Set(input.lines.map((l) => l.productId))].sort((a, b) => a - b);
+
+  return withActor("cliente", async (tx) => {
+    const prods = await tx<ProductRow[]>`
+      select id, name, description, price, category::text as category,
+             ingredients, extras, stock, available
+      from pedidos.products
+      where id = any(${tx.array(productIds, PG_INT4_ARRAY)}::int[])
+    `;
+    const byId = new Map(prods.map((p) => [p.id, p]));
+
+    let total = 0;
+    const qtyByProduct = new Map<number, number>();
+    for (const line of input.lines) {
+      const p = byId.get(line.productId);
+      if (!p) throw new UserError("Uno de los productos ya no está en la carta");
+      if (!p.available) throw new UserError(`${p.name} no está disponible por ahora`);
+      const badRemoved = line.removed.find((r) => !p.ingredients.includes(r));
+      if (badRemoved) throw new UserError(`${p.name} no lleva ${badRemoved}`);
+      const badAdded = line.added.find((a) => !p.extras.includes(a));
+      if (badAdded) throw new UserError(`${p.name} no tiene el extra ${badAdded}`);
+      total += p.price * line.qty;
+      qtyByProduct.set(p.id, (qtyByProduct.get(p.id) ?? 0) + line.qty);
+    }
+
+    // Descuento de stock atómico: si alguien se llevó el último, no pasa.
+    for (const [id, qty] of [...qtyByProduct].sort((a, b) => a[0] - b[0])) {
+      const updated = await tx`
+        update pedidos.products
+        set stock = stock - ${qty}
+        where id = ${id} and available and stock >= ${qty}
+        returning id
+      `;
+      if (updated.length === 0) {
+        const p = byId.get(id)!;
+        const [fresh] = await tx<{ stock: number }[]>`
+          select stock from pedidos.products where id = ${id}
+        `;
+        const left = fresh?.stock ?? 0;
+        throw new UserError(
+          left > 0
+            ? `De ${p.name} quedan solo ${left}. Bajá la cantidad y probá de nuevo`
+            : `${p.name} se agotó. Sacalo del pedido y probá de nuevo`,
+        );
+      }
+    }
+
+    const transferName = input.payment === "transferencia" ? input.transferName! : null;
+    const [order] = await tx<{ id: number; number: number; token: string }[]>`
+      insert into pedidos.orders (customer_name, table_label, payment, transfer_name, total)
+      values (
+        ${input.customerName},
+        ${input.tableLabel ? input.tableLabel : null},
+        ${input.payment}::pedidos.medio_pago,
+        ${transferName},
+        ${total}
+      )
+      returning id, number, token
+    `;
+
+    for (const line of input.lines) {
+      const p = byId.get(line.productId)!;
+      await tx`
+        insert into pedidos.order_items
+          (order_id, product_id, product_name, category, unit_price, qty, removed, added, notes)
+        values (
+          ${order.id}, ${p.id}, ${p.name}, ${p.category}::pedidos.categoria, ${p.price},
+          ${line.qty}, ${tx.array(line.removed, PG_TEXT_ARRAY)}::text[], ${tx.array(line.added, PG_TEXT_ARRAY)}::text[],
+          ${line.notes}
+        )
+      `;
+    }
+    return { token: order.token, number: order.number };
+  });
+}
+
+// ---------------------------------------------------------------------
+// Transiciones
+// ---------------------------------------------------------------------
+type Current = { status: OrderStatus; claimed_by: string | null };
+type Explain = (current: Current) => string;
+
+// Si una transición no afectó filas, explica por qué con el estado actual.
+async function conflict(tx: Sql, where: "id" | "token", key: number | string, explain: Explain) {
+  const rows =
+    where === "id"
+      ? await tx<Current[]>`select status::text as status, claimed_by from pedidos.orders where id = ${key as number}`
+      : await tx<Current[]>`select status::text as status, claimed_by from pedidos.orders where token = ${key as string}::uuid`;
+  const current = rows[0];
+  if (!current) return new UserError("No encontramos ese pedido");
+  return new UserError(explain(current));
+}
+
+function checkId(id: number): void {
+  if (!Number.isInteger(id) || id <= 0) throw new UserError("Pedido inválido");
+}
+
+function checkToken(token: string): void {
+  if (!isUuid(token)) throw new UserError("No encontramos ese pedido");
+}
+
+function cleanName(name: string, label: string, max = 40): string {
+  const clean = String(name ?? "").trim();
+  if (!clean) throw new UserError(`Poné ${label}`);
+  if (clean.length > max) throw new UserError(`${label[0].toUpperCase()}${label.slice(1)} es muy largo`);
+  return clean;
+}
+
+const STATUS_PHRASE: Record<OrderStatus, string> = {
+  pendiente_pago: "está pendiente de pago",
+  rechazado: "fue rechazado",
+  en_cola: "está en la cola de cocina",
+  en_preparacion: "está en preparación",
+  listo: "está listo",
+  entregado: "ya fue entregado",
+  cancelado: "fue cancelado",
+};
+
+const notPending: Explain = (c) => `El pedido ya no está pendiente de pago (${STATUS_PHRASE[c.status]})`;
+
+export async function acceptPayment(id: number, actor: string): Promise<void> {
+  checkId(id);
+  await withActor(actor, async (tx) => {
+    const rows = await tx`
+      update pedidos.orders
+      set status = 'en_cola', verified_by = ${actor}
+      where id = ${id} and status = 'pendiente_pago'
+      returning id
+    `;
+    if (rows.length === 0) throw await conflict(tx, "id", id, notPending);
+  });
+}
+
+export async function rejectPayment(id: number, reason: string, actor: string): Promise<void> {
+  checkId(id);
+  const clean = String(reason ?? "").trim();
+  if (!clean) throw new UserError("Escribí el motivo del rechazo");
+  if (clean.length > 200) throw new UserError("El motivo es muy largo (máximo 200 letras)");
+  await withActor(actor, async (tx) => {
+    const rows = await tx`
+      update pedidos.orders
+      set status = 'rechazado', rejection_reason = ${clean}, verified_by = ${actor}
+      where id = ${id} and status = 'pendiente_pago'
+      returning id
+    `;
+    if (rows.length === 0) throw await conflict(tx, "id", id, notPending);
+    // Un pedido rechazado no retiene stock: se devuelve acá (y se vuelve a
+    // reservar si el cliente reenvía la transferencia).
+    await restock(tx, id);
+  });
+}
+
+export async function resubmitTransfer(token: string, transferName: string): Promise<void> {
+  checkToken(token);
+  const parsed = transferNameSchema.safeParse(transferName);
+  if (!parsed.success) throw new UserError(parsed.error.issues[0].message);
+  await withActor("cliente", async (tx) => {
+    const rows = await tx`
+      update pedidos.orders
+      set status = 'pendiente_pago', transfer_name = ${parsed.data}, verified_by = null
+      where token = ${token}::uuid and status = 'rechazado' and payment = 'transferencia'
+      returning id
+    `;
+    if (rows.length === 0) {
+      throw await conflict(tx, "token", token, (c) =>
+        c.status === "pendiente_pago"
+          ? "Ese pedido ya está esperando que finanzas verifique el pago"
+          : `Este pedido no se puede reenviar porque ${STATUS_PHRASE[c.status]}`,
+      );
+    }
+    await reserveStock(tx, rows[0].id);
+  });
+}
+
+// Vuelve a descontar el stock de todas las líneas (rechazado -> pendiente_pago).
+// Si algo no alcanza lanza UserError y la transacción entera se revierte.
+async function reserveStock(tx: Sql, orderId: number): Promise<void> {
+  const needs = await tx<{ product_id: number; name: string; q: number }[]>`
+    select product_id, min(product_name) as name, sum(qty)::int as q
+    from pedidos.order_items
+    where order_id = ${orderId} and product_id is not null
+    group by product_id
+    order by product_id
+  `;
+  const missing: string[] = [];
+  for (const n of needs) {
+    const updated = await tx`
+      update pedidos.products
+      set stock = stock - ${n.q}
+      where id = ${n.product_id} and available and stock >= ${n.q}
+      returning id
+    `;
+    if (updated.length === 0) missing.push(n.name);
+  }
+  if (missing.length > 0) {
+    throw new UserError(
+      `Mientras tanto se agotó o ya no está disponible: ${missing.join(", ")}. Cancelá este pedido y armá uno nuevo.`,
+    );
+  }
+}
+
+async function restock(tx: Sql, orderId: number): Promise<void> {
+  await tx`
+    update pedidos.products p
+    set stock = p.stock + s.q
+    from (
+      select product_id, sum(qty)::int as q
+      from pedidos.order_items
+      where order_id = ${orderId}
+      group by product_id
+    ) s
+    where p.id = s.product_id
+  `;
+}
+
+// El cliente solo puede cancelar mientras el pago no está aceptado.
+export async function cancelOrderByToken(token: string): Promise<void> {
+  checkToken(token);
+  await withActor("cliente", async (tx) => {
+    // Bloquea la fila y lee el estado previo de forma atómica.
+    const rows = await tx<{ id: number; status: OrderStatus }[]>`
+      select id, status::text as status
+      from pedidos.orders
+      where token = ${token}::uuid and status in ('pendiente_pago', 'rechazado')
+      for update
+    `;
+    if (rows.length > 0) {
+      await tx`update pedidos.orders set status = 'cancelado' where id = ${rows[0].id}`;
+    }
+    if (rows.length === 0) {
+      throw await conflict(tx, "token", token, (c) =>
+        c.status === "cancelado"
+          ? "Ese pedido ya estaba cancelado"
+          : "Este pedido ya se pagó y está en marcha: pedí la cancelación en el mostrador",
+      );
+    }
+    // Un rechazado ya devolvió el stock al rechazarse.
+    if (rows[0].status !== "rechazado") await restock(tx, rows[0].id);
+  });
+}
+
+// Finanzas / admin: cancela mientras no esté listo, devuelve el stock.
+export async function cancelOrder(id: number, actor: string): Promise<void> {
+  checkId(id);
+  await withActor(actor, async (tx) => {
+    const rows = await tx<{ id: number; status: OrderStatus }[]>`
+      select id, status::text as status
+      from pedidos.orders
+      where id = ${id}
+        and status in ('pendiente_pago', 'rechazado', 'en_cola', 'en_preparacion')
+      for update
+    `;
+    if (rows.length > 0) {
+      await tx`update pedidos.orders set status = 'cancelado' where id = ${id}`;
+    }
+    if (rows.length === 0) {
+      throw await conflict(tx, "id", id, (c) =>
+        c.status === "cancelado"
+          ? "Ese pedido ya estaba cancelado"
+          : `Ese pedido ya no se puede cancelar porque ${STATUS_PHRASE[c.status]}`,
+      );
+    }
+    // Un rechazado ya devolvió el stock al rechazarse.
+    if (rows[0].status !== "rechazado") await restock(tx, id);
+  });
+}
+
+export async function claimOrder(id: number, cookName: string, actor: string): Promise<void> {
+  checkId(id);
+  const cook = cleanName(cookName, "tu nombre");
+  await withActor(actor, async (tx) => {
+    const rows = await tx`
+      update pedidos.orders
+      set status = 'en_preparacion', claimed_by = ${cook}
+      where id = ${id} and status = 'en_cola'
+      returning id
+    `;
+    if (rows.length === 0) {
+      throw await conflict(tx, "id", id, (c) =>
+        c.status === "en_preparacion"
+          ? `Ese pedido ya lo tomó ${c.claimed_by ?? "otra persona"}`
+          : `Ese pedido ya no está en la cola (${STATUS_PHRASE[c.status]})`,
+      );
+    }
+  });
+}
+
+export async function releaseOrder(id: number, actor: string): Promise<void> {
+  checkId(id);
+  await withActor(actor, async (tx) => {
+    const rows = await tx`
+      update pedidos.orders
+      set status = 'en_cola'
+      where id = ${id} and status = 'en_preparacion'
+      returning id
+    `;
+    if (rows.length === 0) {
+      throw await conflict(tx, "id", id, (c) => `Ese pedido ya no está en preparación (${STATUS_PHRASE[c.status]})`);
+    }
+  });
+}
+
+export async function markReady(id: number, actor: string): Promise<void> {
+  checkId(id);
+  await withActor(actor, async (tx) => {
+    const rows = await tx`
+      update pedidos.orders
+      set status = 'listo'
+      where id = ${id} and status = 'en_preparacion'
+      returning id
+    `;
+    if (rows.length === 0) {
+      throw await conflict(tx, "id", id, (c) =>
+        c.status === "listo"
+          ? "Ese pedido ya estaba marcado como listo"
+          : `Ese pedido ya no está en preparación (${STATUS_PHRASE[c.status]})`,
+      );
+    }
+  });
+}
+
+export async function deliverOrder(id: number, actor: string): Promise<void> {
+  checkId(id);
+  await withActor(actor, async (tx) => {
+    const rows = await tx`
+      update pedidos.orders
+      set status = 'entregado'
+      where id = ${id} and status = 'listo'
+      returning id
+    `;
+    if (rows.length === 0) {
+      throw await conflict(tx, "id", id, (c) =>
+        c.status === "entregado"
+          ? "Ese pedido ya se había entregado"
+          : `Ese pedido todavía no está listo (${STATUS_PHRASE[c.status]})`,
+      );
+    }
+  });
+}
+
+export async function undoDeliverOrder(id: number, actor: string): Promise<void> {
+  checkId(id);
+  await withActor(actor, async (tx) => {
+    const rows = await tx`
+      update pedidos.orders
+      set status = 'listo'
+      where id = ${id} and status = 'entregado'
+      returning id
+    `;
+    if (rows.length === 0) {
+      throw await conflict(tx, "id", id, (c) => `Ese pedido no figura como entregado (${STATUS_PHRASE[c.status]})`);
+    }
+  });
+}
+
+export async function setProductAvailability(
+  productId: number,
+  available: boolean,
+): Promise<void> {
+  if (!Number.isInteger(productId) || productId <= 0) throw new UserError("Producto inválido");
+  const rows = await sql`
+    update pedidos.products set available = ${available} where id = ${productId} returning id
+  `;
+  if (rows.length === 0) throw new UserError("No encontramos ese producto");
 }

@@ -1,329 +1,201 @@
-import { rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-
-const dbPath = path.join(tmpdir(), "pedidos-smoke.db");
-for (const suffix of ["", "-wal", "-shm"]) {
-  try {
-    rmSync(dbPath + suffix);
-  } catch {
-    // not there, fine
-  }
-}
-process.env.DB_PATH = dbPath;
-
-const { db } = await import("../src/lib/db");
-const { products, orders, orderItems } = await import("../src/lib/schema");
-const {
-  createOrder,
-  deliverUnit,
-  deliverWholeOrder,
+// Prueba de humo del flujo completo contra la base real.
+// Uso: pnpm db:smoke   (necesita migraciones aplicadas; crea y borra datos de prueba)
+//  - Los datos de prueba se crean/borran con la conexión de admin.
+//  - El flujo en sí corre con DATABASE_URL (rol de la app), como en producción.
+import assert from "node:assert/strict";
+import { connectAdmin } from "./_connect";
+import { PG_INT8_ARRAY, PG_TEXT_ARRAY } from "../src/lib/pg-types";
+import { getSql } from "../src/lib/db";
+import {
+  acceptPayment,
   cancelOrder,
-  confirmPayment,
-  lookupOrderForPayment,
-  startItemPreparing,
-  markItemReady,
-  getOrderStates,
-  placeOrderSchema,
-  listPanelData,
-} = await import("../src/lib/orders");
+  cancelOrderByToken,
+  claimOrder,
+  createOrder,
+  deliverOrder,
+  getOrdersByTokens,
+  listCatalog,
+  listStaffOrders,
+  markReady,
+  rejectPayment,
+  releaseOrder,
+  resubmitTransfer,
+  undoDeliverOrder,
+  UserError,
+} from "../src/lib/orders";
 
-const MENU = [
-  { name: "Pancho clásico", description: "", price: 1800, category: "comida" as const, toppings: ["mayonesa", "mostaza"], stock: 20, available: true },
-  { name: "Empanada carne", description: "", price: 1500, category: "comida" as const, toppings: [], stock: 20, available: true },
-  { name: "Empanada pollo", description: "", price: 1500, category: "comida" as const, toppings: [], stock: 0, available: true },
-  { name: "Coca-Cola 500cc", description: "", price: 1500, category: "bebida" as const, toppings: [], stock: 20, available: true },
-  { name: "Vaso", description: "", price: 0, category: "bebida" as const, toppings: [], stock: 9999, available: true },
-];
+const admin = connectAdmin();
+const created: number[] = [];
+let productId = 0;
 
-db.insert(products).values(MENU).run();
+function step(name: string) {
+  console.log(`- ${name}`);
+}
 
-const all = db.select().from(products).all();
-const pancho = all.find((p) => p.name === "Pancho clásico")!;
-const carne = all.find((p) => p.name === "Empanada carne")!;
-const coca = all.find((p) => p.name === "Coca-Cola 500cc")!;
-const vaso = all.find((p) => p.name === "Vaso")!;
+async function stockOf(id: number): Promise<number> {
+  const [row] = await admin<{ stock: number }[]>`select stock from pedidos.products where id = ${id}`;
+  return row.stock;
+}
 
-function tryOrder(input: unknown) {
+async function expectUserError(promise: Promise<unknown>, contains: string) {
   try {
-    const parsed = placeOrderSchema.parse(input);
-    return { ok: true as const, result: createOrder(parsed) };
+    await promise;
   } catch (error) {
-    return { ok: false as const, error: error instanceof Error ? error.message : "error" };
+    assert.ok(error instanceof UserError, `se esperaba UserError, llegó: ${String(error)}`);
+    assert.ok(error.message.includes(contains), `mensaje inesperado: ${error.message}`);
+    return;
   }
+  assert.fail(`se esperaba un error que contenga "${contains}"`);
 }
 
-let failures = 0;
-function expect(name: string, cond: boolean) {
-  console.log(cond ? `✓ ${name}` : `✗ ${name}`);
-  if (!cond) failures += 1;
+async function place(qty: number, payment: "efectivo" | "transferencia" = "efectivo") {
+  const placed = await createOrder({
+    customerName: "Smoke",
+    tableLabel: "99",
+    payment,
+    transferName: payment === "transferencia" ? "Titular Smoke" : undefined,
+    lines: [{ productId, qty, removed: ["lechuga"], added: ["cheddar"], notes: "bien cocida" }],
+  });
+  const views = await getOrdersByTokens([placed.token]);
+  const view = views[placed.token];
+  assert.ok(view, "el pedido debe poder consultarse por token");
+  const [row] = await admin<{ id: number }[]>`select id from pedidos.orders where token = ${placed.token}::uuid`;
+  created.push(row.id);
+  return { ...placed, id: row.id, view };
 }
 
-// 1. pedido con comida, bebida y vasos
-const placed = tryOrder({
-  payment: "efectivo",
-  lines: [
-    { productId: pancho.id, qty: 2, options: { mayonesa: true } },
-    { productId: pancho.id, qty: 1, options: { mayonesa: false, mostaza: true } },
-    { productId: carne.id, qty: 4, options: {} },
-    { productId: coca.id, qty: 1, options: {} },
-    { productId: vaso.id, qty: 2, options: {} },
-  ],
-});
-expect("1. pedido con comida, bebida y vasos se crea", placed.ok);
-if (!placed.ok) process.exit(1);
-const { code, id: orderId } = placed.result;
+async function main() {
+  const [product] = await admin<{ id: number }[]>`
+    insert into pedidos.products (name, price, category, ingredients, extras, stock, sort)
+    values ('ZZ smoke test', 1000, 'comida', ${admin.array(["lechuga", "tomate"], PG_TEXT_ARRAY)}::text[],
+            ${admin.array(["cheddar"], PG_TEXT_ARRAY)}::text[], 10, 9999)
+    returning id
+  `;
+  productId = product.id;
 
-let stocks = db.select().from(products).all();
-expect("2. stock de panchos baja de 20 a 17", stocks.find((p) => p.id === pancho.id)!.stock === 17);
-expect("3. stock de empanadas baja de 20 a 16", stocks.find((p) => p.id === carne.id)!.stock === 16);
-expect("4. stock de coca baja de 20 a 19", stocks.find((p) => p.id === coca.id)!.stock === 19);
-expect("4b. stock de vasos baja de 9999 a 9997", stocks.find((p) => p.id === vaso.id)!.stock === 9997);
-
-// 2. estado inicial: activo, sin pagar, no listo
-let state = getOrderStates([code])[code];
-expect("5. pedido activo", state.active === true);
-expect("6. pedido sin pagar", state.paid === false);
-expect("7. la bebida y los vasos aparecen listos para retirar", state.readyItems.some((l) => l.includes("Coca-Cola")) && state.readyItems.some((l) => l.includes("Vaso")));
-expect("8. la comida aparece en preparación", state.preparingItems.length > 0);
-
-// 3. no se puede marcar listo ni entregar sin pago
-let failed = false;
-try {
-  const items = db.select().from(orderItems).all().filter((i) => i.orderId === orderId);
-  markItemReady(items.find((i) => i.category === "comida")!.id);
-} catch {
-  failed = true;
-}
-expect("9. marcar listo sin pago falla", failed);
-failed = false;
-try {
-  deliverUnit(db.select().from(orderItems).all().find((i) => i.orderId === orderId)!.id);
-} catch {
-  failed = true;
-}
-expect("10. entregar sin pago falla", failed);
-
-// 4. no se puede empezar a preparar sin pago; el pago solo confirma, no avanza el estado
-let buckets = listPanelData();
-expect("11a. pedido sin pagar está en Por cobrar", buckets.unpaid.some((o) => o.code === code));
-const firstComida = db
-  .select()
-  .from(orderItems)
-  .all()
-  .find((i) => i.orderId === orderId && i.category === "comida")!;
-let failedStart = false;
-try {
-  startItemPreparing(firstComida.id);
-} catch {
-  failedStart = true;
-}
-expect("11b. empezar a preparar sin pago falla", failedStart);
-
-confirmPayment(orderId);
-state = getOrderStates([code])[code];
-expect("11c. pago confirmado, sin empezar a preparar", state.paid === true && state.started === false);
-buckets = listPanelData();
-expect("12. pedido pagado: sus líneas siguen en En espera", buckets.lines.waiting.some((l) => l.orderCode === code));
-expect("13. el pedido registra los vasos como línea (directo a Listo)", buckets.lines.ready.find((l) => l.orderCode === code && l.productName === "Vaso")?.qty === 2);
-
-// 5. empezar a preparar una línea
-startItemPreparing(firstComida.id);
-state = getOrderStates([code])[code];
-expect("13a. la línea empezó a prepararse", state.started === true);
-buckets = listPanelData();
-expect("13b. pedido pasa a Preparando", buckets.lines.preparing.some((l) => l.orderCode === code));
-
-// 6. marcar comida lista (cada línea se arranca antes de marcarse lista)
-const comidaItems = db
-  .select()
-  .from(orderItems)
-  .all()
-  .filter((i) => i.orderId === orderId && i.category === "comida");
-for (const item of comidaItems) {
-  startItemPreparing(item.id);
-  markItemReady(item.id);
-}
-state = getOrderStates([code])[code];
-expect("14. todo listo tras marcar la comida", state.fullyReady === true);
-
-buckets = listPanelData();
-expect("15. pedido pasa a Para retirar", buckets.lines.ready.some((l) => l.orderCode === code));
-
-// 7. entrega parcial: una coca
-const cocaItem = db
-  .select()
-  .from(orderItems)
-  .all()
-  .find((i) => i.orderId === orderId && i.category === "bebida")!;
-deliverUnit(cocaItem.id);
-expect("16. coca entregada 1 de 1", cocaItem.qty === 1 && db.select().from(orderItems).all().find((i) => i.id === cocaItem.id)!.deliveredQty === 1);
-
-// 8. entregar todo
-deliverWholeOrder(orderId);
-state = getOrderStates([code])[code];
-expect("17. pedido entregado ya no está activo", state.active === false);
-
-// 9. cancelar un pedido sin pagar reintegra stock
-const second = tryOrder({
-  payment: "transferencia",
-  lines: [{ productId: carne.id, qty: 4, options: {} }],
-});
-expect("18. segundo pedido creado", second.ok);
-if (!second.ok) process.exit(1);
-cancelOrder(second.result.id);
-buckets = listPanelData();
-expect(
-  "19. panel: el cancelado está solo en Cancelados",
-  buckets.cancelled.some((o) => o.code === second.result.code) &&
-    !buckets.unpaid.some((o) => o.code === second.result.code) &&
-    !buckets.lines.waiting.some((l) => l.orderCode === second.result.code) &&
-    buckets.cancelled[0].cancelled === true,
-);
-stocks = db.select().from(products).all();
-expect("20. cancelar reintegra las 4 empanadas", stocks.find((p) => p.id === carne.id)!.stock === 16);
-expect("21. pedido cancelado inactivo", getOrderStates([second.result.code])[second.result.code].active === false);
-
-// 10. no se puede cancelar algo ya entregado
-let cancelledTwice = false;
-try {
-  cancelOrder(orderId);
-} catch {
-  cancelledTwice = true;
-}
-expect("22. cancelar entregado falla", cancelledTwice);
-
-// 11. zod rechaza datos locos
-const bad = tryOrder({
-  payment: "cripto",
-  lines: [],
-});
-expect("23. validación rechaza entrada inválida", !bad.ok);
-
-// 12. bebida sola: los ítems nacen listos y el pedido va directo a Para retirar al pagarse
-const soloBebida = tryOrder({
-  payment: "efectivo",
-  lines: [{ productId: coca.id, qty: 1, options: {} }],
-});
-if (!soloBebida.ok) process.exit(1);
-confirmPayment(soloBebida.result.id);
-const soloState = getOrderStates([soloBebida.result.code])[soloBebida.result.code];
-expect("24. pedido de solo bebidas tiene los ítems listos", soloState.fullyReady === true && soloState.readyItems.length === 1);
-expect("24b. pedido de solo bebidas pasa a Para retirar tras el pago", listPanelData().lines.ready.some((l) => l.orderCode === soloBebida.result.code));
-
-// 13. kanban por productos
-// Primero verificamos el estado antes de crear nuevos pedidos
-// (el pedido original ya fue entregado en tests anteriores)
-const order2 = tryOrder({
-  payment: "efectivo",
-  lines: [
-    { productId: pancho.id, qty: 2, options: {} },
-    { productId: carne.id, qty: 1, options: {} },
-  ],
-});
-if (!order2.ok) process.exit(1);
-confirmPayment(order2.result.id);
-
-const order3 = tryOrder({
-  payment: "transferencia",
-  lines: [{ productId: pancho.id, qty: 3, options: {} }],
-});
-if (!order3.ok) process.exit(1);
-confirmPayment(order3.result.id);
-
-const kanban1 = listPanelData().lines;
-expect("25a. kanban: panchos en espera (2 líneas)", kanban1.waiting.filter((l) => l.productName === "Pancho clásico").length === 2);
-expect("25b. kanban: empanadas en espera (1 línea)", kanban1.waiting.filter((l) => l.productName === "Empanada carne").length === 1);
-expect("25c. kanban: no hay líneas de comida preparando aún", kanban1.preparing.length === 0);
-expect("25d. kanban: solo hay bebidas listas (no comida)", kanban1.ready.every((l) => l.category === "bebida"));
-
-// Empezar a preparar panchos
-const panchoItem = db.select().from(orderItems).all().find(
-  (i) => i.orderId === order2.result.id && i.productName === "Pancho clásico"
-)!;
-startItemPreparing(panchoItem.id);
-
-const kanban2 = listPanelData().lines;
-expect("25e. kanban: 1 línea de panchos pasa a preparando", kanban2.preparing.some((l) => l.productName === "Pancho clásico"));
-expect("25f. kanban: empanadas siguen en espera", kanban2.waiting.some((l) => l.productName === "Empanada carne"));
-
-// Marcar panchos del order2 como listos y empezar+marcar los del order3
-markItemReady(panchoItem.id);
-const panchoItem2 = db.select().from(orderItems).all().find(
-  (i) => i.orderId === order3.result.id && i.productName === "Pancho clásico"
-)!;
-startItemPreparing(panchoItem2.id);
-markItemReady(panchoItem2.id);
-
-const kanban3 = listPanelData().lines;
-expect("25g. kanban: 2 líneas de panchos listas", kanban3.ready.filter((l) => l.productName === "Pancho clásico").length === 2);
-
-// Verificar que las bebidas aparecen en "Listo"
-expect("25h. kanban: las bebidas aparecen en Listo", kanban3.ready.some((l) => l.category === "bebida" && l.productName === "Coca-Cola 500cc"));
-
-const allOrders = db.select().from(orders).all();
-expect("26. hay 5 pedidos totales", allOrders.length === 5);
-
-// 14. búsqueda por código para el panel de pagos
-const unpaidEfectivo = tryOrder({
-  payment: "efectivo",
-  lines: [{ productId: coca.id, qty: 2, options: {} }],
-});
-if (!unpaidEfectivo.ok) process.exit(1);
-const unpaidTransfer = tryOrder({
-  payment: "transferencia",
-  lines: [{ productId: carne.id, qty: 1, options: {} }],
-});
-if (!unpaidTransfer.ok) process.exit(1);
-
-const foundEfectivo = lookupOrderForPayment(unpaidEfectivo.result.code);
-expect(
-  "27a. búsqueda encuentra pedido impago en efectivo",
-  foundEfectivo.status === "pendiente" &&
-    foundEfectivo.order.code === unpaidEfectivo.result.code &&
-    foundEfectivo.order.payment === "efectivo" &&
-    foundEfectivo.order.totalOrdered === 3000,
-);
-expect(
-  "27b. búsqueda ignora mayúsculas/minúsculas",
-  lookupOrderForPayment(unpaidEfectivo.result.code.toLowerCase()).status ===
-    "pendiente",
-);
-const foundTransfer = lookupOrderForPayment(unpaidTransfer.result.code);
-expect(
-  "27c. búsqueda detecta pedido de transferencia",
-  foundTransfer.status === "pendiente" &&
-    foundTransfer.order.payment === "transferencia",
-);
-// El "1" no existe en el alfabeto de códigos: nunca colisiona.
-expect(
-  "27d. búsqueda de código inexistente",
-  lookupOrderForPayment("1ABC").status === "inexistente",
-);
-expect(
-  "27e. búsqueda de código incompleto",
-  lookupOrderForPayment("AB").status === "inexistente",
-);
-
-confirmPayment(unpaidEfectivo.result.id);
-expect(
-  "27f. pedido cobrado no figura como pendiente",
-  lookupOrderForPayment(unpaidEfectivo.result.code).status === "pagado",
-);
-
-cancelOrder(unpaidTransfer.result.id);
-expect(
-  "27g. pedido cancelado se informa",
-  lookupOrderForPayment(unpaidTransfer.result.code).status === "cancelado",
-);
-
-for (const suffix of ["", "-wal", "-shm"]) {
   try {
-    rmSync(dbPath + suffix);
-  } catch {
-    // ignore
+    step("catálogo incluye el producto de prueba");
+    const catalog = await listCatalog();
+    assert.ok(catalog.some((p) => p.id === productId));
+
+    step("crear pedido descuenta stock y calcula total");
+    const a = await place(3);
+    assert.equal(a.view.status, "pendiente_pago");
+    assert.equal(a.view.total, 3000);
+    assert.equal(a.view.lines[0].removed[0], "lechuga");
+    assert.equal(await stockOf(productId), 7);
+
+    step("validaciones: ingrediente inexistente, stock insuficiente, transferencia sin titular");
+    await expectUserError(
+      createOrder({
+        customerName: "X", payment: "efectivo",
+        lines: [{ productId, qty: 1, removed: ["pepino"], added: [], notes: "" }],
+      }),
+      "no lleva",
+    );
+    await expectUserError(
+      createOrder({
+        customerName: "X", payment: "efectivo",
+        lines: [{ productId, qty: 50, removed: [], added: [], notes: "" }],
+      }),
+      "quedan solo",
+    );
+    await expectUserError(
+      createOrder({
+        customerName: "X", payment: "transferencia",
+        lines: [{ productId, qty: 1, removed: [], added: [], notes: "" }],
+      }),
+      "titular",
+    );
+    assert.equal(await stockOf(productId), 7, "los intentos fallidos no tocan el stock");
+
+    step("flujo feliz: aceptar -> tomar -> listo -> entregar -> deshacer");
+    await acceptPayment(a.id, "Finanzas");
+    await expectUserError(acceptPayment(a.id, "Finanzas"), "ya no está pendiente de pago");
+    await claimOrder(a.id, "Juan", "Cocina");
+    await expectUserError(claimOrder(a.id, "Pedro", "Cocina"), "ya lo tomó Juan");
+    await releaseOrder(a.id, "Cocina");
+    await claimOrder(a.id, "Pedro", "Cocina");
+    await markReady(a.id, "Cocina");
+    let ready = await listStaffOrders(["listo"]);
+    assert.ok(ready.some((o) => o.id === a.id && o.claimedBy === "Pedro"));
+    await deliverOrder(a.id, "Mostrador");
+    await undoDeliverOrder(a.id, "Mostrador");
+    await deliverOrder(a.id, "Mostrador");
+    ready = await listStaffOrders(["entregado"], { order: "desc", limit: 50 });
+    assert.ok(ready.some((o) => o.id === a.id && o.deliveredAt));
+
+    step("rechazo y reenvío de transferencia");
+    const b = await place(1, "transferencia");
+    await rejectPayment(b.id, "No vemos la transferencia", "Finanzas");
+    let view = (await getOrdersByTokens([b.token]))[b.token]!;
+    assert.equal(view.status, "rechazado");
+    assert.equal(view.rejectionReason, "No vemos la transferencia");
+    await resubmitTransfer(b.token, "Otro Titular");
+    view = (await getOrdersByTokens([b.token]))[b.token]!;
+    assert.equal(view.status, "pendiente_pago");
+    assert.equal(view.rejectionReason, null);
+
+    step("rechazar devuelve stock; reenviar lo vuelve a descontar");
+    const s0 = await stockOf(productId);
+    const r = await place(2, "transferencia");
+    assert.equal(await stockOf(productId), s0 - 2);
+    await rejectPayment(r.id, "Monto incorrecto", "Finanzas");
+    assert.equal(await stockOf(productId), s0, "rechazar devuelve el stock");
+    await resubmitTransfer(r.token, "Titular Nuevo");
+    assert.equal(await stockOf(productId), s0 - 2, "reenviar vuelve a reservar");
+
+    step("reenviar sin stock suficiente falla y deja el pedido rechazado");
+    await rejectPayment(r.id, "Otra vez", "Finanzas");
+    assert.equal(await stockOf(productId), s0);
+    await admin`update pedidos.products set stock = 1 where id = ${productId}`;
+    await expectUserError(resubmitTransfer(r.token, "Titular Nuevo"), "se agotó");
+    assert.equal((await getOrdersByTokens([r.token]))[r.token]!.status, "rechazado");
+    assert.equal(await stockOf(productId), 1, "el intento fallido no toca el stock");
+
+    step("cancelar un rechazado no duplica el stock");
+    await cancelOrderByToken(r.token);
+    assert.equal(await stockOf(productId), 1);
+    assert.equal((await getOrdersByTokens([r.token]))[r.token]!.status, "cancelado");
+    const r2 = await place(1, "transferencia");
+    assert.equal(await stockOf(productId), 0);
+    await rejectPayment(r2.id, "x", "Finanzas");
+    assert.equal(await stockOf(productId), 1);
+    await cancelOrder(r2.id, "Finanzas");
+    assert.equal(await stockOf(productId), 1, "cancelar (staff) un rechazado no duplica");
+
+    step("cancelar un pendiente sí devuelve stock");
+    const r3 = await place(1);
+    assert.equal(await stockOf(productId), 0);
+    await cancelOrderByToken(r3.token);
+    assert.equal(await stockOf(productId), 1);
+    await admin`update pedidos.products set stock = ${s0} where id = ${productId}`;
+
+    step("cancelar devuelve el stock de todas las líneas");
+    const before = await stockOf(productId);
+    const c = await place(4);
+    assert.equal(await stockOf(productId), before - 4);
+    await acceptPayment(c.id, "Finanzas");
+    await cancelOrder(c.id, "Finanzas");
+    assert.equal(await stockOf(productId), before);
+    await expectUserError(cancelOrder(c.id, "Finanzas"), "ya estaba cancelado");
+
+    step("token inexistente devuelve null");
+    const ghost = "00000000-0000-4000-8000-000000000000";
+    assert.equal((await getOrdersByTokens([ghost]))[ghost], null);
+
+    console.log("OK: el flujo completo funciona.");
+  } finally {
+    if (created.length) {
+      await admin`delete from pedidos.orders where id = any(${admin.array(created, PG_INT8_ARRAY)}::bigint[])`;
+    }
+    await admin`delete from pedidos.products where id = ${productId}`;
+    await admin.end({ timeout: 5 });
+    await getSql().end({ timeout: 5 });
   }
 }
 
-if (failures > 0) process.exit(1);
-console.log("\nSmoke test OK");
+main().catch((error: unknown) => {
+  console.error("Smoke falló:", error);
+  process.exit(1);
+});

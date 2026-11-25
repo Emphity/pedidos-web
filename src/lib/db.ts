@@ -1,59 +1,74 @@
-import Database from "better-sqlite3";
-import path from "node:path";
-import fs from "node:fs";
-import { drizzle } from "drizzle-orm/better-sqlite3";
-import * as schema from "./schema";
+import "server-only";
+import postgres from "postgres";
 
-const DB_PATH =
-  process.env.DB_PATH ?? path.join(process.cwd(), "data", "pedidos.db");
+// Cliente Postgres (Supabase) perezoso: no se conecta al importar el módulo,
+// así `next build` no necesita base. Un singleton en globalThis evita abrir
+// conexiones de más con el hot reload en desarrollo.
 
-function openDb() {
-  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-  const sqlite = new Database(DB_PATH);
-  sqlite.pragma("journal_mode = WAL");
-  sqlite.pragma("foreign_keys = ON");
-  sqlite.exec(`
-    CREATE TABLE IF NOT EXISTS products (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      description TEXT NOT NULL DEFAULT '',
-      price INTEGER NOT NULL,
-      category TEXT NOT NULL DEFAULT 'comida',
-      toppings TEXT NOT NULL DEFAULT '[]',
-      stock INTEGER NOT NULL DEFAULT 0,
-      available INTEGER NOT NULL DEFAULT 1
-    );
-    CREATE TABLE IF NOT EXISTS orders (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      code TEXT NOT NULL UNIQUE,
-      payment TEXT NOT NULL CHECK (payment IN ('efectivo','transferencia')),
-      paid INTEGER NOT NULL DEFAULT 0,
-      cancelled INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE IF NOT EXISTS order_items (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      order_id INTEGER NOT NULL REFERENCES orders(id),
-      product_id INTEGER NOT NULL REFERENCES products(id),
-      product_name TEXT NOT NULL,
-      category TEXT NOT NULL DEFAULT 'comida',
-      unit_price INTEGER NOT NULL,
-      qty INTEGER NOT NULL,
-      ready INTEGER NOT NULL DEFAULT 0,
-      started INTEGER NOT NULL DEFAULT 0,
-      delivered_qty INTEGER NOT NULL DEFAULT 0,
-      options TEXT NOT NULL DEFAULT '{}'
-    );
-  `);
-  return sqlite;
+export type Sql = postgres.Sql;
+
+const globalForDb = globalThis as unknown as { __pedidosSql?: Sql };
+
+function isLocalUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname;
+    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
 }
 
-declare global {
-  var __pedidosDb: ReturnType<typeof openDb> | undefined;
+function createClient(): Sql {
+  const url = process.env.DATABASE_URL;
+  if (!url) {
+    throw new Error(
+      "Falta DATABASE_URL. Copiá .env.example a .env y completá la cadena de conexión de Supabase.",
+    );
+  }
+  return postgres(url, {
+    max: 5,
+    prepare: false, // compatible con el pooler de Supabase
+    ssl: isLocalUrl(url) ? false : "require",
+    idle_timeout: 20,
+    connect_timeout: 15,
+    onnotice: () => {},
+    connection: { application_name: "pedidos-web" },
+    types: {
+      // bigint (ids de pedidos, count(*)) como number: entran de sobra en 2^53
+      bigint: {
+        to: 20,
+        from: [20],
+        serialize: (value: number) => String(value),
+        parse: (value: string) => Number(value),
+      },
+    },
+  });
 }
 
-const sqlite = globalThis.__pedidosDb ?? openDb();
-if (process.env.NODE_ENV !== "production") {
-  globalThis.__pedidosDb = sqlite;
+export function getSql(): Sql {
+  return (globalForDb.__pedidosSql ??= createClient());
 }
 
-export const db = drizzle(sqlite, { schema });
+// `sql` se usa como `sql\`select ...\``; recién se conecta al primer uso.
+export const sql: Sql = new Proxy(function () {} as unknown as Sql, {
+  apply: (_target, _thisArg, args) =>
+    Reflect.apply(getSql() as unknown as (...a: unknown[]) => unknown, getSql(), args),
+  get: (_target, prop) => {
+    const client = getSql();
+    const value = Reflect.get(client, prop, client);
+    return typeof value === "function" ? value.bind(client) : value;
+  },
+});
+
+// Abre una transacción y deja el nombre de quien actúa disponible para el
+// trigger de auditoría (`pedidos.actor`, solo dentro de la transacción).
+export async function withActor<T>(
+  actor: string,
+  fn: (tx: Sql) => Promise<T>,
+): Promise<T> {
+  const result = await getSql().begin(async (tx) => {
+    await tx`select set_config('pedidos.actor', ${actor}, true)`;
+    return fn(tx as unknown as Sql);
+  });
+  return result as T;
+}
