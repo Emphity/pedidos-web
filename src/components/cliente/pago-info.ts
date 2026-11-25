@@ -1,7 +1,8 @@
 // =====================================================================
 // DATOS DE TRANSFERENCIA — COMPLETAR ANTES DE LA FIESTA
-// Reemplazá los valores "COMPLETAR…" por los reales. Mientras sigan así,
-// el checkout muestra un cartel de "datos sin completar" a quien arma el pedido.
+// Reemplazá los valores "COMPLETAR…" por los reales. Mientras sigan así, la
+// transferencia igual funciona (no bloquea): el checkout no muestra los datos y
+// le pide al cliente que consulte el alias en la mesa de finanzas.
 // =====================================================================
 export const PAYMENT_INFO = {
   alias: "COMPLETAR.ALIAS",

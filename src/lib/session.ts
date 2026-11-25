@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { sql } from "@/lib/db";
 import { verifyPin } from "@/lib/pin";
@@ -118,10 +118,14 @@ export async function requireStaff(
 
 export async function startStaffSession(session: StaffSession): Promise<void> {
   const store = await cookies();
+  // "secure" solo si la página llegó por HTTPS: con next start en la red local
+  // (http://192.168.x.x) una cookie secure no se guarda y el staff no podría entrar.
+  const h = await headers();
+  const proto = h.get("x-forwarded-proto")?.split(",")[0]?.trim();
   store.set(COOKIE_NAME, encode(session), {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: proto === "https",
     path: "/",
     maxAge: MAX_AGE_SECONDS,
   });

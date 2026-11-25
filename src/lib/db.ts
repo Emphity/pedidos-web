@@ -29,7 +29,9 @@ function createClient(): Sql {
     max: 5,
     prepare: false, // compatible con el pooler de Supabase
     ssl: isLocalUrl(url) ? false : "require",
-    idle_timeout: 20,
+    // Sin idle_timeout: la base está lejos (~240 ms por ida y vuelta) y abrir una
+    // conexión cuesta ~2 s, así que se mantienen vivas. Se renuevan cada ~40 min.
+    max_lifetime: 60 * 40,
     connect_timeout: 15,
     onnotice: () => {},
     connection: { application_name: "pedidos-web" },
