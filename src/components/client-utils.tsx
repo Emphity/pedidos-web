@@ -3,17 +3,6 @@
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 
-export function readLocal<T>(key: string, fallback: T): T {
-  if (typeof window === "undefined") return fallback;
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (raw) return JSON.parse(raw) as T;
-    return fallback;
-  } catch {
-    return fallback;
-  }
-}
-
 // Suscribe a los eventos en vivo (SSE /api/events) y al foco/visibilidad de la
 // pestaña. Reconecta solo si el stream se cierra. El callback se dispara solo
 // con la pestaña visible.

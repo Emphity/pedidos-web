@@ -18,5 +18,14 @@ export function connectAdmin(): postgres.Sql {
     ssl: local ? false : "require",
     onnotice: () => {},
     connect_timeout: 20,
+    // Igual que src/lib/db.ts: bigint (ids de pedidos) como number.
+    types: {
+      bigint: {
+        to: 20,
+        from: [20],
+        serialize: (value: number) => String(value),
+        parse: (value: string) => Number(value),
+      },
+    },
   });
 }

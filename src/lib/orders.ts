@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { sql, withActor, type Sql } from "@/lib/db";
+import { PG_INT4_ARRAY, PG_INT8_ARRAY, PG_TEXT_ARRAY, PG_UUID_ARRAY } from "@/lib/pg-types";
 import type {
   CatalogItem,
   Category,
@@ -138,7 +139,7 @@ async function loadLines(db: Sql, orderIds: number[]): Promise<Map<number, Order
     select id, order_id, product_name, category::text as category, unit_price, qty,
            removed, added, notes
     from pedidos.order_items
-    where order_id = any(${db.array(orderIds)}::bigint[])
+    where order_id = any(${db.array(orderIds, PG_INT8_ARRAY)}::bigint[])
     order by id
   `;
   for (const r of rows) {
@@ -200,7 +201,7 @@ export async function listStaffOrders(
   const rows = await sql<OrderRow[]>`
     select ${orderColumns()}
     from pedidos.orders
-    where status::text = any(${sql.array(statuses)}::text[])
+    where status::text = any(${sql.array(statuses, PG_TEXT_ARRAY)}::text[])
     order by created_at ${direction}, id ${direction}
     limit ${limit}
   `;
@@ -237,7 +238,7 @@ export async function getOrdersByTokens(
   const rows = await sql<OrderRow[]>`
     select ${orderColumns()}
     from pedidos.orders
-    where token = any(${sql.array(valid)}::uuid[])
+    where token = any(${sql.array(valid, PG_UUID_ARRAY)}::uuid[])
   `;
   const lines = await loadLines(sql, rows.map((r) => r.id));
   for (const r of rows) {
@@ -279,7 +280,7 @@ export async function createOrder(
       select id, name, description, price, category::text as category,
              ingredients, extras, stock, available
       from pedidos.products
-      where id = any(${tx.array(productIds)}::int[])
+      where id = any(${tx.array(productIds, PG_INT4_ARRAY)}::int[])
     `;
     const byId = new Map(prods.map((p) => [p.id, p]));
 
@@ -339,7 +340,7 @@ export async function createOrder(
           (order_id, product_id, product_name, category, unit_price, qty, removed, added, notes)
         values (
           ${order.id}, ${p.id}, ${p.name}, ${p.category}::pedidos.categoria, ${p.price},
-          ${line.qty}, ${tx.array(line.removed)}::text[], ${tx.array(line.added)}::text[],
+          ${line.qty}, ${tx.array(line.removed, PG_TEXT_ARRAY)}::text[], ${tx.array(line.added, PG_TEXT_ARRAY)}::text[],
           ${line.notes}
         )
       `;
@@ -418,6 +419,9 @@ export async function rejectPayment(id: number, reason: string, actor: string): 
       returning id
     `;
     if (rows.length === 0) throw await conflict(tx, "id", id, notPending);
+    // Un pedido rechazado no retiene stock: se devuelve acá (y se vuelve a
+    // reservar si el cliente reenvía la transferencia).
+    await restock(tx, id);
   });
 }
 
@@ -439,7 +443,35 @@ export async function resubmitTransfer(token: string, transferName: string): Pro
           : `Este pedido no se puede reenviar porque ${STATUS_PHRASE[c.status]}`,
       );
     }
+    await reserveStock(tx, rows[0].id);
   });
+}
+
+// Vuelve a descontar el stock de todas las líneas (rechazado -> pendiente_pago).
+// Si algo no alcanza lanza UserError y la transacción entera se revierte.
+async function reserveStock(tx: Sql, orderId: number): Promise<void> {
+  const needs = await tx<{ product_id: number; name: string; q: number }[]>`
+    select product_id, min(product_name) as name, sum(qty)::int as q
+    from pedidos.order_items
+    where order_id = ${orderId} and product_id is not null
+    group by product_id
+    order by product_id
+  `;
+  const missing: string[] = [];
+  for (const n of needs) {
+    const updated = await tx`
+      update pedidos.products
+      set stock = stock - ${n.q}
+      where id = ${n.product_id} and available and stock >= ${n.q}
+      returning id
+    `;
+    if (updated.length === 0) missing.push(n.name);
+  }
+  if (missing.length > 0) {
+    throw new UserError(
+      `Mientras tanto se agotó o ya no está disponible: ${missing.join(", ")}. Cancelá este pedido y armá uno nuevo.`,
+    );
+  }
 }
 
 async function restock(tx: Sql, orderId: number): Promise<void> {
@@ -460,12 +492,16 @@ async function restock(tx: Sql, orderId: number): Promise<void> {
 export async function cancelOrderByToken(token: string): Promise<void> {
   checkToken(token);
   await withActor("cliente", async (tx) => {
-    const rows = await tx<{ id: number }[]>`
-      update pedidos.orders
-      set status = 'cancelado'
+    // Bloquea la fila y lee el estado previo de forma atómica.
+    const rows = await tx<{ id: number; status: OrderStatus }[]>`
+      select id, status::text as status
+      from pedidos.orders
       where token = ${token}::uuid and status in ('pendiente_pago', 'rechazado')
-      returning id
+      for update
     `;
+    if (rows.length > 0) {
+      await tx`update pedidos.orders set status = 'cancelado' where id = ${rows[0].id}`;
+    }
     if (rows.length === 0) {
       throw await conflict(tx, "token", token, (c) =>
         c.status === "cancelado"
@@ -473,7 +509,8 @@ export async function cancelOrderByToken(token: string): Promise<void> {
           : "Este pedido ya se pagó y está en marcha: pedí la cancelación en el mostrador",
       );
     }
-    await restock(tx, rows[0].id);
+    // Un rechazado ya devolvió el stock al rechazarse.
+    if (rows[0].status !== "rechazado") await restock(tx, rows[0].id);
   });
 }
 
@@ -481,13 +518,16 @@ export async function cancelOrderByToken(token: string): Promise<void> {
 export async function cancelOrder(id: number, actor: string): Promise<void> {
   checkId(id);
   await withActor(actor, async (tx) => {
-    const rows = await tx`
-      update pedidos.orders
-      set status = 'cancelado'
+    const rows = await tx<{ id: number; status: OrderStatus }[]>`
+      select id, status::text as status
+      from pedidos.orders
       where id = ${id}
         and status in ('pendiente_pago', 'rechazado', 'en_cola', 'en_preparacion')
-      returning id
+      for update
     `;
+    if (rows.length > 0) {
+      await tx`update pedidos.orders set status = 'cancelado' where id = ${id}`;
+    }
     if (rows.length === 0) {
       throw await conflict(tx, "id", id, (c) =>
         c.status === "cancelado"
@@ -495,7 +535,8 @@ export async function cancelOrder(id: number, actor: string): Promise<void> {
           : `Ese pedido ya no se puede cancelar porque ${STATUS_PHRASE[c.status]}`,
       );
     }
-    await restock(tx, id);
+    // Un rechazado ya devolvió el stock al rechazarse.
+    if (rows[0].status !== "rechazado") await restock(tx, id);
   });
 }
 

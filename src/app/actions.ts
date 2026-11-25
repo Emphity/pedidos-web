@@ -19,6 +19,7 @@ import {
 } from "@/lib/session";
 import { rateLimit } from "@/lib/rate-limit";
 import { publish } from "@/lib/events";
+import { paymentInfoIncomplete } from "@/components/cliente/pago-info";
 import {
   UserError,
   acceptPayment,
@@ -70,6 +71,14 @@ export async function placeOrderAction(input: PlaceOrderInput): Promise<PlaceOrd
   try {
     if (!rateLimit(await clientKey("order"), 6, 60_000)) {
       return { ok: false, error: "Mandaste varios pedidos seguidos, esperá un minuto y probá de nuevo" };
+    }
+    // Sin datos bancarios cargados no se aceptan transferencias (también del lado servidor).
+    if (
+      input && typeof input === "object" &&
+      (input as { payment?: unknown }).payment === "transferencia" &&
+      paymentInfoIncomplete()
+    ) {
+      return { ok: false, error: "Por ahora solo se puede pagar en efectivo, en la mesa de finanzas" };
     }
     const placed = await createOrder(input);
     revalidateViews();

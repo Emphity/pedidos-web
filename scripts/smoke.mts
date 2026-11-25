@@ -4,10 +4,12 @@
 //  - El flujo en sí corre con DATABASE_URL (rol de la app), como en producción.
 import assert from "node:assert/strict";
 import { connectAdmin } from "./_connect";
+import { PG_INT8_ARRAY, PG_TEXT_ARRAY } from "../src/lib/pg-types";
 import { getSql } from "../src/lib/db";
 import {
   acceptPayment,
   cancelOrder,
+  cancelOrderByToken,
   claimOrder,
   createOrder,
   deliverOrder,
@@ -65,8 +67,8 @@ async function place(qty: number, payment: "efectivo" | "transferencia" = "efect
 async function main() {
   const [product] = await admin<{ id: number }[]>`
     insert into pedidos.products (name, price, category, ingredients, extras, stock, sort)
-    values ('ZZ smoke test', 1000, 'comida', ${admin.array(["lechuga", "tomate"])}::text[],
-            ${admin.array(["cheddar"])}::text[], 10, 9999)
+    values ('ZZ smoke test', 1000, 'comida', ${admin.array(["lechuga", "tomate"], PG_TEXT_ARRAY)}::text[],
+            ${admin.array(["cheddar"], PG_TEXT_ARRAY)}::text[], 10, 9999)
     returning id
   `;
   productId = product.id;
@@ -134,6 +136,41 @@ async function main() {
     assert.equal(view.status, "pendiente_pago");
     assert.equal(view.rejectionReason, null);
 
+    step("rechazar devuelve stock; reenviar lo vuelve a descontar");
+    const s0 = await stockOf(productId);
+    const r = await place(2, "transferencia");
+    assert.equal(await stockOf(productId), s0 - 2);
+    await rejectPayment(r.id, "Monto incorrecto", "Finanzas");
+    assert.equal(await stockOf(productId), s0, "rechazar devuelve el stock");
+    await resubmitTransfer(r.token, "Titular Nuevo");
+    assert.equal(await stockOf(productId), s0 - 2, "reenviar vuelve a reservar");
+
+    step("reenviar sin stock suficiente falla y deja el pedido rechazado");
+    await rejectPayment(r.id, "Otra vez", "Finanzas");
+    assert.equal(await stockOf(productId), s0);
+    await admin`update pedidos.products set stock = 1 where id = ${productId}`;
+    await expectUserError(resubmitTransfer(r.token, "Titular Nuevo"), "se agotó");
+    assert.equal((await getOrdersByTokens([r.token]))[r.token]!.status, "rechazado");
+    assert.equal(await stockOf(productId), 1, "el intento fallido no toca el stock");
+
+    step("cancelar un rechazado no duplica el stock");
+    await cancelOrderByToken(r.token);
+    assert.equal(await stockOf(productId), 1);
+    assert.equal((await getOrdersByTokens([r.token]))[r.token]!.status, "cancelado");
+    const r2 = await place(1, "transferencia");
+    assert.equal(await stockOf(productId), 0);
+    await rejectPayment(r2.id, "x", "Finanzas");
+    assert.equal(await stockOf(productId), 1);
+    await cancelOrder(r2.id, "Finanzas");
+    assert.equal(await stockOf(productId), 1, "cancelar (staff) un rechazado no duplica");
+
+    step("cancelar un pendiente sí devuelve stock");
+    const r3 = await place(1);
+    assert.equal(await stockOf(productId), 0);
+    await cancelOrderByToken(r3.token);
+    assert.equal(await stockOf(productId), 1);
+    await admin`update pedidos.products set stock = ${s0} where id = ${productId}`;
+
     step("cancelar devuelve el stock de todas las líneas");
     const before = await stockOf(productId);
     const c = await place(4);
@@ -150,7 +187,7 @@ async function main() {
     console.log("OK: el flujo completo funciona.");
   } finally {
     if (created.length) {
-      await admin`delete from pedidos.orders where id = any(${admin.array(created)}::bigint[])`;
+      await admin`delete from pedidos.orders where id = any(${admin.array(created, PG_INT8_ARRAY)}::bigint[])`;
     }
     await admin`delete from pedidos.products where id = ${productId}`;
     await admin.end({ timeout: 5 });

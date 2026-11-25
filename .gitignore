@@ -45,3 +45,6 @@ next-env.d.ts
 /data
 /tmp-smoke*
 .env
+
+# configuración local de Claude Code
+.claude/

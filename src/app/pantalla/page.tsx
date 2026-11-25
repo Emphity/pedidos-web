@@ -52,7 +52,7 @@ export default async function PantallaPage() {
             {ready.map((o) => (
               <li
                 key={o.number}
-                className="talon staff-stamp flex items-center justify-center py-[1vh] font-display text-[clamp(4rem,9vw,10rem)] leading-none"
+                className="talon pantalla-talon flex items-center justify-center py-[2vh] font-display text-[clamp(4rem,9vw,10rem)] leading-none"
               >
                 {o.number}
               </li>

@@ -94,6 +94,7 @@ function Board({
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [rejectTarget, setRejectTarget] = useState<StaffOrder | null>(null);
   const [cancelTarget, setCancelTarget] = useState<StaffOrder | null>(null);
+  const [acceptTarget, setAcceptTarget] = useState<StaffOrder | null>(null);
   const [cartaOpen, setCartaOpen] = useState(false);
 
   const visiblePending = lists.pending.filter((o) => matches(o, query));
@@ -110,6 +111,7 @@ function Board({
   }
 
   function accept(o: StaffOrder) {
+    setAcceptTarget(null);
     selectNeighbor(o.id);
     run({
       optimistic: () => applyChange({ type: "remove", id: o.id }),
@@ -142,12 +144,15 @@ function Board({
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (rejectTarget || cancelTarget || tab !== "verificar") return;
+      if (e.repeat || e.defaultPrevented) return;
+      if (rejectTarget || cancelTarget || acceptTarget || document.querySelector("dialog[open]") !== null) return;
+      if (tab !== "verificar") return;
       const t = e.target;
       if (
         t instanceof HTMLInputElement ||
         t instanceof HTMLTextAreaElement ||
-        t instanceof HTMLSelectElement
+        t instanceof HTMLSelectElement ||
+        (t instanceof HTMLElement && t.isContentEditable)
       )
         return;
       const list = lists.pending.filter((o) => matches(o, query));
@@ -165,7 +170,7 @@ function Board({
           ?.scrollIntoView({ block: "nearest" });
       } else if (key === "a" && !busy) {
         e.preventDefault();
-        accept(current);
+        setAcceptTarget(current);
       } else if (key === "r" && !busy) {
         e.preventDefault();
         setRejectTarget(current);
@@ -271,7 +276,9 @@ function Board({
                         selected={selected?.id === o.id}
                         busy={busy}
                         onSelect={() => setSelectedId(o.id)}
-                        onAccept={() => accept(o)}
+                        onAccept={() =>
+                          o.payment === "transferencia" ? accept(o) : setAcceptTarget(o)
+                        }
                         onReject={() => setRejectTarget(o)}
                         onCancel={() => setCancelTarget(o)}
                       />
@@ -389,6 +396,64 @@ function Board({
           </aside>
         )}
       </div>
+
+      <Modal
+        open={acceptTarget !== null}
+        onClose={() => setAcceptTarget(null)}
+        title={acceptTarget ? `Aceptar pago #${acceptTarget.number}` : "Aceptar pago"}
+      >
+        {acceptTarget && (
+          <div className="flex flex-col gap-5">
+            <div>
+              <p className="text-2xl font-semibold">{acceptTarget.customerName}</p>
+              <p className="mt-1 font-mono text-6xl font-bold tabular-nums text-gold">
+                {formatMoney(acceptTarget.total)}
+              </p>
+              <p className="mt-2 text-lg">
+                {acceptTarget.payment === "transferencia"
+                  ? "Transferencia"
+                  : "Efectivo"}
+              </p>
+            </div>
+            {acceptTarget.payment === "transferencia" ? (
+              <div className="rounded-xl border-2 border-gold/60 bg-gold/10 px-4 py-3">
+                <p className="text-sm font-bold uppercase tracking-wide text-gold">
+                  Titular
+                </p>
+                <p className="break-words font-display text-3xl uppercase tracking-wide text-gold">
+                  {acceptTarget.transferName || "Sin titular"}
+                </p>
+              </div>
+            ) : (
+              <p className="text-lg">
+                ¿Ya cobraste{" "}
+                <b className="font-mono tabular-nums">
+                  {formatMoney(acceptTarget.total)}
+                </b>{" "}
+                en efectivo?
+              </p>
+            )}
+            {/* Aceptar va primero en el DOM (recibe el foco inicial); row-reverse lo deja a la derecha. */}
+            <div className="flex flex-row-reverse justify-start gap-3">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => accept(acceptTarget)}
+                className="min-h-14 rounded-xl bg-gold px-8 text-xl font-bold text-background hover:brightness-110 disabled:opacity-40"
+              >
+                Aceptar pago
+              </button>
+              <button
+                type="button"
+                onClick={() => setAcceptTarget(null)}
+                className="min-h-14 rounded-xl border border-line px-6 text-lg font-semibold"
+              >
+                Volver
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal
         open={rejectTarget !== null}

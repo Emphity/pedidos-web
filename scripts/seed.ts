@@ -1,5 +1,6 @@
 import { hashPin } from "../src/lib/pin";
 import { connectAdmin } from "./_connect";
+import { PG_TEXT_ARRAY } from "../src/lib/pg-types";
 
 // Carta del evento + usuarios del staff. Corre con la conexión de admin
 // (el rol de la app no puede insertar productos ni usuarios).
@@ -113,7 +114,7 @@ async function main() {
             (name, description, price, category, ingredients, extras, stock, available, sort)
           values (
             ${p.name}, ${p.description}, ${p.price}, ${p.category ?? "comida"}::pedidos.categoria,
-            ${sql.array(p.ingredients ?? [])}::text[], ${sql.array(p.extras ?? [])}::text[],
+            ${sql.array(p.ingredients ?? [], PG_TEXT_ARRAY)}::text[], ${sql.array(p.extras ?? [], PG_TEXT_ARRAY)}::text[],
             ${p.stock}, true, ${sort}
           )
         `;

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getStaffSession } from "@/lib/session";
-import { StaffBar, allowedLinks } from "@/components/staff/staff-bar";
+import { StaffBar } from "@/components/staff/staff-bar";
+import { allowedLinks } from "@/components/staff/staff-links";
 import { StaffLogin } from "@/components/staff/staff-login";
 
 export const dynamic = "force-dynamic";

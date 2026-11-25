@@ -7,6 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { logoutAction } from "@/app/actions";
 import { useLiveEvents } from "@/components/client-utils";
 import type { StaffRole, StaffSession } from "@/lib/types";
+import { allowedLinks } from "./staff-links";
 
 const ROLE_LABEL: Record<StaffRole, string> = {
   admin: "Administración",
@@ -14,18 +15,6 @@ const ROLE_LABEL: Record<StaffRole, string> = {
   cocina: "Cocina",
   mostrador: "Mostrador",
 };
-
-export const STAFF_LINKS: { href: string; label: string; role: StaffRole }[] = [
-  { href: "/finanzas", label: "Finanzas", role: "finanzas" },
-  { href: "/cocina", label: "Cocina", role: "cocina" },
-  { href: "/mostrador", label: "Mostrador", role: "mostrador" },
-];
-
-export function allowedLinks(role: StaffRole) {
-  return role === "admin"
-    ? STAFF_LINKS
-    : STAFF_LINKS.filter((l) => l.role === role);
-}
 
 export function StaffBar({
   session,
