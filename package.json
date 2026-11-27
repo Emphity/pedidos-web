@@ -9,11 +9,17 @@
     "lint": "eslint",
     "db:migrate": "tsx --env-file=.env scripts/db-migrate.ts",
     "db:seed": "tsx --env-file=.env scripts/seed.ts",
-    "db:smoke": "tsx --conditions=react-server --env-file=.env scripts/smoke.mts"
+    "db:smoke": "tsx --conditions=react-server --env-file=.env scripts/smoke.mts",
+    "stress": "tsx --conditions=react-server --env-file=.env scripts/estres.mts",
+    "postinstall": "prisma generate",
+    "db:pull": "prisma db pull && prisma generate",
+    "db:generate": "prisma generate"
   },
   "dependencies": {
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
     "next": "16.4.5",
-    "postgres": "^3.4.7",
+    "pg": "8.23.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "server-only": "^0.0.1",
@@ -22,10 +28,12 @@
   "devDependencies": {
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^10.14.0",
     "eslint-config-next": "16.4.5",
+    "prisma": "7.10.1",
     "svgo": "^4.1.0",
     "tailwindcss": "^4",
     "tsx": "^4.23.15",

@@ -8,9 +8,9 @@ import { connectAdmin } from "./_connect";
 const MIGRATIONS_DIR = path.join(process.cwd(), "db", "migrations");
 
 async function main() {
-  const sql = connectAdmin();
+  const client = await connectAdmin();
   try {
-    await sql.unsafe(`
+    await client.query(`
       create schema if not exists pedidos;
       create table if not exists pedidos.pedidos_migrations (
         name        text primary key,
@@ -19,7 +19,9 @@ async function main() {
     `);
 
     const done = new Set(
-      (await sql<{ name: string }[]>`select name from pedidos.pedidos_migrations`).map((r) => r.name),
+      (await client.query<{ name: string }>("select name from pedidos.pedidos_migrations")).rows.map(
+        (r) => r.name,
+      ),
     );
     const files = readdirSync(MIGRATIONS_DIR)
       .filter((f) => f.endsWith(".sql"))
@@ -32,10 +34,17 @@ async function main() {
         continue;
       }
       const content = readFileSync(path.join(MIGRATIONS_DIR, file), "utf8");
-      await sql.begin(async (tx) => {
-        await tx.unsafe(content);
-        await tx`insert into pedidos.pedidos_migrations (name) values (${file})`;
-      });
+      // Cada migración va en su propia transacción (BEGIN/COMMIT explícitos,
+      // porque el texto trae varias sentencias y se manda por protocolo simple).
+      try {
+        await client.query("begin");
+        await client.query(content);
+        await client.query("insert into pedidos.pedidos_migrations (name) values ($1)", [file]);
+        await client.query("commit");
+      } catch (error) {
+        await client.query("rollback").catch(() => {});
+        throw error;
+      }
       applied++;
       console.log(`+ ${file} aplicada`);
     }
@@ -45,18 +54,18 @@ async function main() {
     if (password) {
       if (password.includes("\0")) throw new Error("PEDIDOS_APP_PASSWORD tiene un carácter inválido");
       const literal = `'${password.replace(/'/g, "''")}'`;
-      await sql.unsafe(`alter role pedidos_app login password ${literal}`);
+      await client.query(`alter role pedidos_app login password ${literal}`);
       console.log("Rol pedidos_app: login habilitado y contraseña actualizada.");
     } else {
       console.log("PEDIDOS_APP_PASSWORD no está definida: no se toca la contraseña de pedidos_app.");
     }
   } finally {
-    await sql.end({ timeout: 5 });
+    await client.end();
   }
 }
 
 main().catch((error: unknown) => {
-  // Solo el mensaje: el error de postgres.js podría arrastrar la sentencia con la contraseña.
+  // Solo el mensaje: el error de pg podría arrastrar la sentencia con la contraseña.
   console.error("La migración falló:", error instanceof Error ? error.message : "error desconocido");
   process.exit(1);
 });

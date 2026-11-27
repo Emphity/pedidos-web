@@ -2,10 +2,10 @@
 // Uso: pnpm db:smoke   (necesita migraciones aplicadas; crea y borra datos de prueba)
 //  - Los datos de prueba se crean/borran con la conexión de admin.
 //  - El flujo en sí corre con DATABASE_URL (rol de la app), como en producción.
+import { stopListening } from "../src/lib/events";
 import assert from "node:assert/strict";
 import { connectAdmin } from "./_connect";
-import { PG_INT8_ARRAY, PG_TEXT_ARRAY } from "../src/lib/pg-types";
-import { getSql } from "../src/lib/db";
+import { disconnectDb } from "../src/lib/db";
 import {
   acceptPayment,
   cancelOrder,
@@ -24,7 +24,7 @@ import {
   UserError,
 } from "../src/lib/orders";
 
-const admin = connectAdmin();
+const admin = await connectAdmin();
 const created: number[] = [];
 let productId = 0;
 
@@ -33,8 +33,8 @@ function step(name: string) {
 }
 
 async function stockOf(id: number): Promise<number> {
-  const [row] = await admin<{ stock: number }[]>`select stock from pedidos.products where id = ${id}`;
-  return row.stock;
+  const { rows } = await admin.query<{ stock: number }>("select stock from pedidos.products where id = $1", [id]);
+  return rows[0].stock;
 }
 
 async function expectUserError(promise: Promise<unknown>, contains: string) {
@@ -59,19 +59,23 @@ async function place(qty: number, payment: "efectivo" | "transferencia" = "efect
   const views = await getOrdersByTokens([placed.token]);
   const view = views[placed.token];
   assert.ok(view, "el pedido debe poder consultarse por token");
-  const [row] = await admin<{ id: number }[]>`select id from pedidos.orders where token = ${placed.token}::uuid`;
+  const { rows } = await admin.query<{ id: number }>(
+    "select id::int as id from pedidos.orders where token = $1::uuid",
+    [placed.token],
+  );
+  const row = rows[0];
   created.push(row.id);
   return { ...placed, id: row.id, view };
 }
 
 async function main() {
-  const [product] = await admin<{ id: number }[]>`
-    insert into pedidos.products (name, price, category, ingredients, extras, stock, sort)
-    values ('ZZ smoke test', 1000, 'comida', ${admin.array(["lechuga", "tomate"], PG_TEXT_ARRAY)}::text[],
-            ${admin.array(["cheddar"], PG_TEXT_ARRAY)}::text[], 10, 9999)
-    returning id
-  `;
-  productId = product.id;
+  const { rows: inserted } = await admin.query<{ id: number }>(
+    `insert into pedidos.products (name, price, category, ingredients, extras, stock, sort)
+     values ('ZZ smoke test', 1000, 'comida', $1::text[], $2::text[], 10, 9999)
+     returning id`,
+    [["lechuga", "tomate"], ["cheddar"]],
+  );
+  productId = inserted[0].id;
 
   try {
     step("catálogo incluye el producto de prueba");
@@ -148,7 +152,7 @@ async function main() {
     step("reenviar sin stock suficiente falla y deja el pedido rechazado");
     await rejectPayment(r.id, "Otra vez", "Finanzas");
     assert.equal(await stockOf(productId), s0);
-    await admin`update pedidos.products set stock = 1 where id = ${productId}`;
+    await admin.query("update pedidos.products set stock = 1 where id = $1", [productId]);
     await expectUserError(resubmitTransfer(r.token, "Titular Nuevo"), "se agotó");
     assert.equal((await getOrdersByTokens([r.token]))[r.token]!.status, "rechazado");
     assert.equal(await stockOf(productId), 1, "el intento fallido no toca el stock");
@@ -169,7 +173,7 @@ async function main() {
     assert.equal(await stockOf(productId), 0);
     await cancelOrderByToken(r3.token);
     assert.equal(await stockOf(productId), 1);
-    await admin`update pedidos.products set stock = ${s0} where id = ${productId}`;
+    await admin.query("update pedidos.products set stock = $1 where id = $2", [s0, productId]);
 
     step("cancelar devuelve el stock de todas las líneas");
     const before = await stockOf(productId);
@@ -187,11 +191,12 @@ async function main() {
     console.log("OK: el flujo completo funciona.");
   } finally {
     if (created.length) {
-      await admin`delete from pedidos.orders where id = any(${admin.array(created, PG_INT8_ARRAY)}::bigint[])`;
+      await admin.query("delete from pedidos.orders where id = any($1::bigint[])", [created]);
     }
-    await admin`delete from pedidos.products where id = ${productId}`;
-    await admin.end({ timeout: 5 });
-    await getSql().end({ timeout: 5 });
+    await admin.query("delete from pedidos.products where id = $1", [productId]);
+    await admin.end();
+    await stopListening();
+    await disconnectDb();
   }
 }
 

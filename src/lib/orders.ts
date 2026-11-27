@@ -1,9 +1,10 @@
 import "server-only";
 import { z } from "zod";
-import { sql } from "@/lib/db";
+import { Prisma } from "@/generated/prisma/client";
+import { prisma } from "@/lib/db";
+import { subscribe as subscribeOrderEvents } from "@/lib/events";
 import type {
   CatalogItem,
-  Category,
   ClientOrderView,
   OrderLine,
   OrderStatus,
@@ -83,44 +84,32 @@ export const transferNameSchema = z
 // ---------------------------------------------------------------------
 // Consultas en UN solo viaje
 // ---------------------------------------------------------------------
-// Con `prepare: false` postgres.js hace un viaje extra (Parse+Describe) antes
-// de ejecutar cualquier consulta con parámetros. Con la base lejos eso duplica
-// la latencia, así que las consultas parametrizadas van por el protocolo simple
-// (`sql.unsafe` sin argumentos) y los valores se incrustan como literales que
-// NO pueden inyectar nada: los textos viajan en base64 (alfabeto sin comillas ni
-// barras) decodificados en el servidor, y los números se validan como enteros.
-class Raw {
-  constructor(readonly text: string) {}
+// Con la base a ~240 ms lo que cuenta son los viajes: cada operación es un
+// único statement (`$queryRaw`) y los valores viajan como parámetros reales.
+// Los tipos se castean en el SQL (`::text[]`, `::jsonb`, `::pedidos.estado_pedido`)
+// para que Postgres no tenga que adivinarlos.
+const q = <T extends object>(query: Prisma.Sql): Promise<T[]> => prisma.$queryRaw<T[]>(query);
+
+// Los errores de negocio de las funciones SQL traen SQLSTATE PD001 y un mensaje
+// pensado para el usuario. A través de Prisma + adaptador de pg llegan como un
+// PrismaClientKnownRequestError (P2010) y el error original de Postgres queda en
+// `meta.driverAdapterError.cause` ({ originalCode, originalMessage }).
+const BUSINESS_ERROR = "PD001";
+
+function pgError(err: unknown): { code?: string; message?: string } | null {
+  const meta = (err as { meta?: { driverAdapterError?: { cause?: Record<string, unknown> } } })?.meta;
+  const cause = meta?.driverAdapterError?.cause;
+  if (!cause) return null;
+  const code = (cause.originalCode ?? cause.code) as string | undefined;
+  const message = (cause.originalMessage ?? cause.message) as string | undefined;
+  return { code, message };
 }
 
-function lit(v: unknown): string {
-  if (v instanceof Raw) return v.text;
-  if (v === null || v === undefined) return "null";
-  if (typeof v === "number") {
-    if (!Number.isSafeInteger(v)) throw new UserError("Número inválido");
-    return String(v);
-  }
-  if (typeof v === "boolean") return v ? "true" : "false";
-  if (Array.isArray(v)) return `array[${v.map(lit).join(",")}]`;
-  if (typeof v === "string") {
-    const b64 = Buffer.from(v, "utf8").toString("base64");
-    return `convert_from(decode('${b64}','base64'),'UTF8')`;
-  }
-  throw new Error("Tipo de valor no soportado en la consulta");
-}
-
-function build(strings: TemplateStringsArray, vals: unknown[]): string {
-  let out = strings[0];
-  for (let i = 0; i < vals.length; i++) out += lit(vals[i]) + strings[i + 1];
-  return out;
-}
-
-// Fragmento de SQL fijo (los valores interpolados se incrustan como literales).
-const r = (strings: TemplateStringsArray, ...vals: unknown[]): Raw => new Raw(build(strings, vals));
-
-// Ejecuta una consulta en un único viaje.
-async function q<T extends object>(strings: TemplateStringsArray, ...vals: unknown[]): Promise<T[]> {
-  return (await sql.unsafe<T[]>(build(strings, vals))) as unknown as T[];
+// Convierte el error de negocio de la base en UserError con el mensaje tal cual.
+function asUserError(err: unknown): unknown {
+  const found = pgError(err);
+  if (found?.code === BUSINESS_ERROR && found.message) return new UserError(found.message);
+  return err;
 }
 
 // ---------------------------------------------------------------------
@@ -151,8 +140,8 @@ type OrderRowWithLines = OrderRow & { lines: OrderLine[] };
 
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 
-const orderColumns = r`
-  o.id, o.number, o.token, o.table_label, o.customer_name, o.payment::text as payment,
+const orderColumns = Prisma.sql`
+  o.id::int as id, o.number, o.token::text as token, o.table_label, o.customer_name, o.payment::text as payment,
   o.transfer_name, o.total, o.status::text as status, o.verified_by, o.rejection_reason,
   o.claimed_by, o.created_at, o.updated_at, o.paid_at, o.claimed_at, o.ready_at, o.delivered_at,
   coalesce((
@@ -169,25 +158,14 @@ const orderColumns = r`
 // ---------------------------------------------------------------------
 // Lecturas
 // ---------------------------------------------------------------------
-type ProductRow = {
-  id: number;
-  name: string;
-  description: string;
-  price: number;
-  category: Category;
-  ingredients: string[];
-  extras: string[];
-  stock: number;
-  available: boolean;
-};
-
 export async function listCatalog(): Promise<CatalogItem[]> {
-  const rows = await sql<ProductRow[]>`
-    select id, name, description, price, category::text as category,
-           ingredients, extras, stock, available
-    from pedidos.products
-    order by sort, id
-  `;
+  const rows = await prisma.products.findMany({
+    select: {
+      id: true, name: true, description: true, price: true, category: true,
+      ingredients: true, extras: true, stock: true, available: true,
+    },
+    orderBy: [{ sort: "asc" }, { id: "asc" }],
+  });
   return rows.map((p) => ({
     id: p.id,
     name: p.name,
@@ -207,14 +185,14 @@ export async function listStaffOrders(
 ): Promise<StaffOrder[]> {
   if (statuses.length === 0) return [];
   const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 200), 1), 1000);
-  const direction = opts.order === "desc" ? r`desc` : r`asc`;
-  const rows = await q<OrderRowWithLines>`
+  const direction = Prisma.raw(opts.order === "desc" ? "desc" : "asc");
+  const rows = await q<OrderRowWithLines>(Prisma.sql`
     select ${orderColumns}
     from pedidos.orders o
     where o.status::text = any(${statuses}::text[])
     order by o.created_at ${direction}, o.id ${direction}
-    limit ${limit}
-  `;
+    limit ${limit}::int
+  `);
   return rows.map((r) => ({
     id: r.id,
     number: r.number,
@@ -236,6 +214,88 @@ export async function listStaffOrders(
   }));
 }
 
+const toClientView = (r: OrderRowWithLines): ClientOrderView => ({
+  token: String(r.token).toLowerCase(),
+  number: r.number,
+  status: r.status,
+  customerName: r.customer_name,
+  payment: r.payment,
+  total: r.total,
+  rejectionReason: r.rejection_reason,
+  claimedBy: r.claimed_by,
+  createdAt: r.created_at.toISOString(),
+  updatedAt: r.updated_at.toISOString(),
+  lines: r.lines,
+});
+
+// ---------------------------------------------------------------------
+// Foto compartida de los pedidos activos
+// ---------------------------------------------------------------------
+// Cada celular consulta el estado de SU pedido. Con cientos de celulares y la
+// base a ~240 ms, una consulta por celular satura el pool. En cambio se lee
+// UNA vez la lista de pedidos activos y todos los celulares responden desde
+// ahí. La foto se descarta en cada cambio de pedido (evento en vivo) y, por
+// las dudas, a los pocos segundos.
+const ACTIVE_STATUSES: OrderStatus[] = [
+  "pendiente_pago",
+  "rechazado",
+  "en_cola",
+  "en_preparacion",
+  "listo",
+];
+const SNAPSHOT_TTL_MS = 3000;
+
+type Snapshot = { at: number; gen: number; byToken: Map<string, ClientOrderView> };
+
+const snap = globalThis as unknown as {
+  __activeSnapshot?: { gen: number; pending: Promise<Snapshot> | null; value: Snapshot | null };
+  __activeSnapshotHooked?: boolean;
+};
+const snapState = (snap.__activeSnapshot ??= { gen: 0, pending: null, value: null });
+
+function invalidateActiveSnapshot(): void {
+  snapState.gen++;
+  snapState.value = null;
+  snapState.pending = null;
+}
+
+if (!snap.__activeSnapshotHooked) {
+  snap.__activeSnapshotHooked = true;
+  // Cualquier cambio de pedido (de esta instancia o, vía NOTIFY, de otra).
+  subscribeOrderEvents(invalidateActiveSnapshot);
+}
+
+async function loadActiveSnapshot(): Promise<Snapshot> {
+  const gen = snapState.gen;
+  const rows = await q<OrderRowWithLines>(Prisma.sql`
+    select ${orderColumns}
+    from pedidos.orders o
+    where o.status::text = any(${ACTIVE_STATUSES}::text[])
+  `);
+  const byToken = new Map<string, ClientOrderView>();
+  for (const r of rows) {
+    const view = toClientView(r);
+    byToken.set(view.token, view);
+  }
+  const value: Snapshot = { at: Date.now(), gen, byToken };
+  // Si hubo un cambio mientras se leía, no se guarda: podría estar vieja.
+  if (snapState.gen === gen) snapState.value = value;
+  return value;
+}
+
+async function getActiveSnapshot(): Promise<Snapshot> {
+  const v = snapState.value;
+  if (v && v.gen === snapState.gen && Date.now() - v.at < SNAPSHOT_TTL_MS) return v;
+  // Una sola lectura en curso, compartida por todos los que pidan a la vez.
+  if (!snapState.pending) {
+    const p = loadActiveSnapshot().finally(() => {
+      if (snapState.pending === p) snapState.pending = null;
+    });
+    snapState.pending = p;
+  }
+  return snapState.pending;
+}
+
 export async function getOrdersByTokens(
   tokens: string[],
 ): Promise<Record<string, ClientOrderView | null>> {
@@ -244,39 +304,37 @@ export async function getOrdersByTokens(
   for (const t of tokens) result[t] = null;
   if (valid.length === 0) return result;
 
-  const rows = await q<OrderRowWithLines>`
-    select ${orderColumns}
-    from pedidos.orders o
-    where o.token = any(${valid}::uuid[])
-  `;
-  for (const r of rows) {
-    const view: ClientOrderView = {
-      token: r.token,
-      number: r.number,
-      status: r.status,
-      customerName: r.customer_name,
-      payment: r.payment,
-      total: r.total,
-      rejectionReason: r.rejection_reason,
-      claimedBy: r.claimed_by,
-      createdAt: r.created_at.toISOString(),
-      updatedAt: r.updated_at.toISOString(),
-      lines: r.lines,
-    };
-    for (const t of tokens) {
-      if (t.toLowerCase() === r.token) result[t] = view;
+  const found = new Map<string, ClientOrderView>();
+  const active = await getActiveSnapshot();
+  const missing: string[] = [];
+  for (const t of valid) {
+    const view = active.byToken.get(t);
+    if (view) found.set(t, view);
+    else missing.push(t);
+  }
+
+  // Los que no están activos (entregados, cancelados o inexistentes) van a la base.
+  if (missing.length > 0) {
+    const rows = await q<OrderRowWithLines>(Prisma.sql`
+      select ${orderColumns}
+      from pedidos.orders o
+      where o.token::text = any(${missing}::text[])
+    `);
+    for (const r of rows) {
+      const view = toClientView(r);
+      found.set(view.token, view);
     }
   }
+
+  for (const t of tokens) result[t] = found.get(t.toLowerCase()) ?? null;
   return result;
 }
 
 // ---------------------------------------------------------------------
 // Crear pedido
 // ---------------------------------------------------------------------
-// La función SQL pedidos.crear_pedido (migración 002) valida, descuenta stock
+// La función SQL pedidos.crear_pedido (migraciones 002 y 004) valida, descuenta stock
 // e inserta todo en un único viaje. Sus errores de negocio traen SQLSTATE PD001.
-const BUSINESS_ERROR = "PD001";
-
 export async function createOrder(
   raw: unknown,
 ): Promise<{ token: string; number: number }> {
@@ -299,15 +357,96 @@ export async function createOrder(
     })),
   };
   try {
-    const [order] = await q<{ token: string; number: number }>`
-      select token, number from pedidos.crear_pedido(${JSON.stringify(payload)}::text::jsonb)
-    `;
+    const [order] = await q<{ token: string; number: number }>(Prisma.sql`
+      select token::text as token, number from pedidos.crear_pedido(${JSON.stringify(payload)}::jsonb)
+    `);
     return { token: order.token, number: order.number };
   } catch (err) {
-    if ((err as { code?: string }).code === BUSINESS_ERROR) {
-      throw new UserError((err as Error).message);
-    }
-    throw err;
+    throw asUserError(err);
+  }
+}
+
+// ---------------------------------------------------------------------
+// Carga manual (plan de contingencia)
+// ---------------------------------------------------------------------
+// Pedidos que se tomaron en papel mientras el sistema no andaba. Se cargan
+// ya pagados: van a la cocina ("en_cola") o quedan como entregados si ya se
+// sirvieron. Descuentan stock igual que un pedido normal.
+export const manualOrderSchema = z.object({
+  paperNumber: z.string().trim().max(12, "El número de talón es muy largo").optional(),
+  customerName: z
+    .string()
+    .trim()
+    .min(1, "Poné el nombre que figura en el talón")
+    .max(60, "El nombre es muy largo (máximo 60 letras)"),
+  payment: z.enum(["efectivo", "transferencia"], "Elegí cómo pagó"),
+  destino: z.enum(["en_cola", "entregado"], "Elegí si va a cocina o ya se entregó"),
+  lines: z
+    .array(
+      z.object({
+        productId: z.number().int().positive(),
+        qty: z
+          .number("Cantidad inválida")
+          .int("Cantidad inválida")
+          .min(1, "La cantidad mínima es 1")
+          .max(50, "La cantidad máxima por producto es 50"),
+        notes: z.string().trim().max(140, "La nota es muy larga (máximo 140 letras)").default(""),
+      }),
+    )
+    .min(1, "Elegí al menos un producto")
+    .max(30, "Demasiados productos en un pedido (máximo 30 líneas)"),
+});
+
+export type ManualOrderInput = z.input<typeof manualOrderSchema>;
+
+export async function createManualOrder(
+  raw: unknown,
+  actor: string,
+): Promise<{ number: number }> {
+  const parsed = manualOrderSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new UserError(parsed.error.issues[0]?.message ?? "Datos inválidos");
+  }
+  const input = parsed.data;
+  const payload = {
+    customerName: input.customerName,
+    tableLabel: input.paperNumber ? `Papel ${input.paperNumber}` : "Papel",
+    payment: input.payment,
+    // En papel no siempre se anota el titular: se usa el nombre del talón.
+    transferName: input.payment === "transferencia" ? input.customerName : null,
+    lines: input.lines.map((l) => ({
+      productId: l.productId,
+      qty: l.qty,
+      removed: [],
+      added: [],
+      notes: l.notes,
+    })),
+  };
+  try {
+    const [order] = await q<{ number: number }>(Prisma.sql`
+      select number from pedidos.cargar_pedido_manual(
+        ${JSON.stringify(payload)}::jsonb, ${actor}::text, ${input.destino}::text
+      )
+    `);
+    return { number: order.number };
+  } catch (err) {
+    throw asUserError(err);
+  }
+}
+
+// ---------------------------------------------------------------------
+// Salud del sistema
+// ---------------------------------------------------------------------
+export async function checkDatabase(): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
+  const t0 = Date.now();
+  try {
+    await Promise.race([
+      prisma.$queryRaw`select 1`,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 10_000)),
+    ]);
+    return { ok: true, latencyMs: Date.now() - t0 };
+  } catch (error) {
+    return { ok: false, latencyMs: Date.now() - t0, error: (error as Error).message };
   }
 }
 
@@ -323,13 +462,14 @@ export async function createOrder(
 type Current = { status: OrderStatus; claimed_by: string | null };
 type Explain = (current: Current) => string;
 type TransitionRow = Current & { done: number | null; missing?: string | null };
-type Fragment = Raw;
+type Fragment = Prisma.Sql;
 
 async function conflict(where: "id" | "token", key: number | string, explain: Explain) {
-  const rows =
-    where === "id"
-      ? await q<Current>`select status::text as status, claimed_by from pedidos.orders where id = ${key as number}`
-      : await q<Current>`select status::text as status, claimed_by from pedidos.orders where token = ${key as string}::uuid`;
+  const rows = await q<Current>(Prisma.sql`
+    select status::text as status, claimed_by from pedidos.orders where ${
+      where === "id" ? Prisma.sql`id = ${key as number}::bigint` : Prisma.sql`token::text = ${key as string}`
+    }
+  `);
   const current = rows[0];
   if (!current) return new UserError("No encontramos ese pedido");
   return new UserError(explain(current));
@@ -353,7 +493,7 @@ async function settle(
 }
 
 const condFor = (where: "id" | "token", key: number | string): Fragment =>
-  where === "id" ? r`o.id = ${key as number}` : r`o.token = ${key as string}::uuid`;
+  where === "id" ? Prisma.sql`o.id = ${key as number}::bigint` : Prisma.sql`o.token::text = ${key as string}`;
 
 // Transición simple (sin stock). `set` son las columnas a cambiar.
 async function simpleTransition(
@@ -365,7 +505,7 @@ async function simpleTransition(
   explain: Explain,
 ): Promise<void> {
   const cond = condFor(where, key);
-  const rows = await q<TransitionRow>`
+  const rows = await q<TransitionRow>(Prisma.sql`
     with cur as (
       select o.id, o.status::text as status, o.claimed_by from pedidos.orders o where ${cond}
     ), u as (
@@ -374,8 +514,8 @@ async function simpleTransition(
       where ${cond} and o.status = ${from}::pedidos.estado_pedido
       returning o.id
     )
-    select (select id from u) as done, cur.status, cur.claimed_by from cur
-  `;
+    select (select id from u)::int as done, cur.status, cur.claimed_by from cur
+  `);
   await settle(rows, [from], where, key, explain);
 }
 
@@ -410,7 +550,7 @@ export async function acceptPayment(id: number, actor: string): Promise<void> {
   checkId(id);
   await simpleTransition(
     "id", id, actor, "pendiente_pago",
-    r`status = 'en_cola', verified_by = ${actor}`,
+    Prisma.sql`status = 'en_cola', verified_by = ${actor}`,
     notPending,
   );
 }
@@ -422,14 +562,14 @@ export async function rejectPayment(id: number, reason: string, actor: string): 
   if (clean.length > 200) throw new UserError("El motivo es muy largo (máximo 200 letras)");
   // Un pedido rechazado no retiene stock: se devuelve en el mismo statement
   // (y se vuelve a reservar si el cliente reenvía la transferencia).
-  const rows = await q<TransitionRow>`
+  const rows = await q<TransitionRow>(Prisma.sql`
     with cur as (
-      select o.id, o.status::text as status, o.claimed_by from pedidos.orders o where o.id = ${id}
+      select o.id, o.status::text as status, o.claimed_by from pedidos.orders o where o.id = ${id}::bigint
     ), u as (
       update pedidos.orders o
       set status = 'rechazado', rejection_reason = ${clean}, verified_by = ${actor}
       from (select set_config('pedidos.actor', ${actor}::text, true)) a
-      where o.id = ${id} and o.status = 'pendiente_pago'
+      where o.id = ${id}::bigint and o.status = 'pendiente_pago'
       returning o.id
     ), r as (
       update pedidos.products p
@@ -443,8 +583,8 @@ export async function rejectPayment(id: number, reason: string, actor: string): 
       where p.id = s.product_id
       returning p.id
     )
-    select (select id from u) as done, cur.status, cur.claimed_by from cur
-  `;
+    select (select id from u)::int as done, cur.status, cur.claimed_by from cur
+  `);
   await settle(rows, ["pendiente_pago"], "id", id, notPending);
 }
 
@@ -459,13 +599,13 @@ export async function resubmitTransfer(token: string, transferName: string): Pro
   // Vuelve a reservar el stock de todas las líneas (rechazado -> pendiente_pago).
   // `target` bloquea el pedido; `locked` bloquea los productos (en orden de id)
   // y `chk` decide si alcanza todo: si no, no se cambia nada y se informa qué falta.
-  const rows = await q<TransitionRow>`
+  const rows = await q<TransitionRow>(Prisma.sql`
     with cur as (
       select o.id, o.status::text as status, o.claimed_by from pedidos.orders o
-      where o.token = ${token}::uuid
+      where o.token::text = ${token}
     ), target as (
       select o.id from pedidos.orders o
-      where o.token = ${token}::uuid and o.status = 'rechazado' and o.payment = 'transferencia'
+      where o.token::text = ${token} and o.status = 'rechazado' and o.payment = 'transferencia'
       for update
     ), needs as (
       select i.product_id, min(i.product_name) as name, sum(i.qty)::int as q
@@ -493,10 +633,10 @@ export async function resubmitTransfer(token: string, transferName: string): Pro
       where p.id = c.product_id and exists (select 1 from u)
       returning p.id
     )
-    select (select id from u) as done, cur.status, cur.claimed_by,
+    select (select id from u)::int as done, cur.status, cur.claimed_by,
            (select string_agg(name, ', ' order by product_id) from chk where not ok) as missing
     from cur
-  `;
+  `);
   if (rows[0]?.done == null && rows[0]?.missing) {
     throw new UserError(
       `Mientras tanto se agotó o ya no está disponible: ${rows[0].missing}. Cancelá este pedido y armá uno nuevo.`,
@@ -515,7 +655,7 @@ async function cancelTransition(
   explain: Explain,
 ): Promise<void> {
   const cond = condFor(where, key);
-  const rows = await q<TransitionRow>`
+  const rows = await q<TransitionRow>(Prisma.sql`
     with cur as (
       select o.id, o.status::text as status, o.claimed_by from pedidos.orders o where ${cond}
     ), target as (
@@ -541,8 +681,8 @@ async function cancelTransition(
       where p.id = s.product_id
       returning p.id
     )
-    select (select id from u) as done, cur.status, cur.claimed_by from cur
-  `;
+    select (select id from u)::int as done, cur.status, cur.claimed_by from cur
+  `);
   await settle(rows, fromStates, where, key, explain);
 }
 
@@ -574,7 +714,7 @@ export async function claimOrder(id: number, cookName: string, actor: string): P
   const cook = cleanName(cookName, "tu nombre");
   await simpleTransition(
     "id", id, actor, "en_cola",
-    r`status = 'en_preparacion', claimed_by = ${cook}`,
+    Prisma.sql`status = 'en_preparacion', claimed_by = ${cook}`,
     (c) =>
       c.status === "en_preparacion"
         ? `Ese pedido ya lo tomó ${c.claimed_by ?? "otra persona"}`
@@ -586,7 +726,7 @@ export async function releaseOrder(id: number, actor: string): Promise<void> {
   checkId(id);
   await simpleTransition(
     "id", id, actor, "en_preparacion",
-    r`status = 'en_cola'`,
+    Prisma.sql`status = 'en_cola'`,
     (c) => `Ese pedido ya no está en preparación (${STATUS_PHRASE[c.status]})`,
   );
 }
@@ -595,7 +735,7 @@ export async function markReady(id: number, actor: string): Promise<void> {
   checkId(id);
   await simpleTransition(
     "id", id, actor, "en_preparacion",
-    r`status = 'listo'`,
+    Prisma.sql`status = 'listo'`,
     (c) =>
       c.status === "listo"
         ? "Ese pedido ya estaba marcado como listo"
@@ -607,7 +747,7 @@ export async function deliverOrder(id: number, actor: string): Promise<void> {
   checkId(id);
   await simpleTransition(
     "id", id, actor, "listo",
-    r`status = 'entregado'`,
+    Prisma.sql`status = 'entregado'`,
     (c) =>
       c.status === "entregado"
         ? "Ese pedido ya se había entregado"
@@ -619,7 +759,7 @@ export async function undoDeliverOrder(id: number, actor: string): Promise<void>
   checkId(id);
   await simpleTransition(
     "id", id, actor, "entregado",
-    r`status = 'listo'`,
+    Prisma.sql`status = 'listo'`,
     (c) => `Ese pedido no figura como entregado (${STATUS_PHRASE[c.status]})`,
   );
 }
@@ -629,8 +769,98 @@ export async function setProductAvailability(
   available: boolean,
 ): Promise<void> {
   if (!Number.isInteger(productId) || productId <= 0) throw new UserError("Producto inválido");
-  const rows = await q`
-    update pedidos.products set available = ${available} where id = ${productId} returning id
+  const { count } = await prisma.products.updateMany({
+    where: { id: productId },
+    data: { available },
+  });
+  if (count === 0) throw new UserError("No encontramos ese producto");
+}
+
+// ---------------------------------------------------------------------
+// Estado de la cocina para la portada (sin datos personales)
+// ---------------------------------------------------------------------
+export type KitchenStats = {
+  waiting: number; // pagados que esperan ser tomados
+  cooking: number; // en preparación
+  readyNow: number[]; // números listos para retirar (últimos)
+  avgMinutes: number | null; // pago → listo, últimos 45 min (null si no hay datos)
+};
+
+export async function getKitchenStats(): Promise<KitchenStats> {
+  // Un viaje.
+  const [row] = await prisma.$queryRaw<
+    { waiting: number; cooking: number; ready_now: number[] | null; avg_minutes: number | null }[]
+  >`
+    select
+      (select count(*)::int from pedidos.orders where status = 'en_cola') as waiting,
+      (select count(*)::int from pedidos.orders where status = 'en_preparacion') as cooking,
+      (select array_agg(number order by ready_at desc) from (
+         select number, ready_at from pedidos.orders where status = 'listo'
+         order by ready_at desc limit 12) r) as ready_now,
+      (select round(avg(extract(epoch from (ready_at - paid_at)) / 60))::int
+         from pedidos.orders
+         where ready_at > now() - interval '45 minutes' and paid_at is not null
+           and status in ('listo', 'entregado')) as avg_minutes
   `;
-  if (rows.length === 0) throw new UserError("No encontramos ese producto");
+  return {
+    waiting: row?.waiting ?? 0,
+    cooking: row?.cooking ?? 0,
+    readyNow: row?.ready_now ?? [],
+    avgMinutes: row?.avg_minutes ?? null,
+  };
+}
+
+// ---------------------------------------------------------------------
+// Caché corta para la portada
+// ---------------------------------------------------------------------
+// La portada la pueden tener abierta cientos de familias y se refresca con
+// cada evento: sin esto, cada cambio de pedido serían cientos de consultas.
+// Una sola lectura compartida, que se descarta con cada cambio (y a los 5 s).
+const HOME_TTL_MS = 5000;
+type Cached<T> = { at: number; gen: number; value: T | null; pending: Promise<T> | null };
+const homeCache = globalThis as unknown as {
+  __homeCache?: { gen: number; stats: Cached<KitchenStats>; catalog: Cached<CatalogItem[]> };
+  __homeCacheHooked?: boolean;
+};
+const home = (homeCache.__homeCache ??= {
+  gen: 0,
+  stats: { at: 0, gen: 0, value: null, pending: null },
+  catalog: { at: 0, gen: 0, value: null, pending: null },
+});
+if (!homeCache.__homeCacheHooked) {
+  homeCache.__homeCacheHooked = true;
+  subscribeOrderEvents(() => {
+    home.gen++;
+  });
+}
+
+function cachedRead<T>(slot: Cached<T>, load: () => Promise<T>): Promise<T> {
+  if (slot.value && slot.gen === home.gen && Date.now() - slot.at < HOME_TTL_MS) {
+    return Promise.resolve(slot.value);
+  }
+  if (!slot.pending) {
+    const gen = home.gen;
+    const p = load()
+      .then((value) => {
+        if (home.gen === gen) {
+          slot.value = value;
+          slot.gen = gen;
+          slot.at = Date.now();
+        }
+        return value;
+      })
+      .finally(() => {
+        if (slot.pending === p) slot.pending = null;
+      });
+    slot.pending = p;
+  }
+  return slot.pending;
+}
+
+export function getKitchenStatsCached(): Promise<KitchenStats> {
+  return cachedRead(home.stats, getKitchenStats);
+}
+
+export function listCatalogCached(): Promise<CatalogItem[]> {
+  return cachedRead(home.catalog, listCatalog);
 }

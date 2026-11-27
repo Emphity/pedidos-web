@@ -1,76 +1,111 @@
 import "server-only";
-import postgres from "postgres";
+import { PrismaPg } from "@prisma/adapter-pg";
+import pg from "pg";
+import { PrismaClient } from "@/generated/prisma/client";
 
-// Cliente Postgres (Supabase) perezoso: no se conecta al importar el módulo,
-// así `next build` no necesita base. Un singleton en globalThis evita abrir
-// conexiones de más con el hot reload en desarrollo.
+// Acceso a la base (Supabase) con Prisma. El cliente es perezoso y vive en
+// globalThis: no se conecta al importar (así `next build` no necesita base) y
+// el hot reload de desarrollo no abre conexiones de más.
+//
+// Conexiones: la app usa un pool de pg propio que Prisma comparte.
+// El pooler de Supabase tiene dos modos en el mismo host:
+//   - sesión (5432): cada conexión ocupa una de la base todo el tiempo; tope
+//     de ~15 en TOTAL sumando todas las instancias. Con la base a ~240 ms y
+//     pg haciendo una consulta por vez por conexión, en un pico de 200
+//     pedidos el último esperaba ~12 s.
+//   - transacción (6543): la conexión de la base se ocupa solo lo que dura
+//     cada consulta (milisegundos), así que la app puede abrir muchas más.
+//     Medido: 200 consultas en 1,3 s con 40 conexiones (6 s con 8).
+// Por eso, si DATABASE_URL apunta al pooler en 5432, las consultas de la app
+// van por 6543 (salvo DB_POOL_MODE=session). LISTEN sigue por 5432.
+// DB_POOL_MAX ajusta el tamaño del pool (default 30 en transacción, 8 en sesión).
 
-export type Sql = postgres.Sql;
+const globalForDb = globalThis as unknown as {
+  __pedidosPrisma?: PrismaClient;
+  __pedidosPool?: pg.Pool;
+};
 
-const globalForDb = globalThis as unknown as { __pedidosSql?: Sql };
-
-function isLocalUrl(url: string): boolean {
+export function isLocalUrl(url: string): boolean {
   try {
     const host = new URL(url).hostname;
-    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+    return ["localhost", "127.0.0.1", "::1", "[::1]"].includes(host);
   } catch {
     return false;
   }
 }
 
-function createClient(): Sql {
+function databaseUrl(): string {
   const url = process.env.DATABASE_URL;
   if (!url) {
     throw new Error(
       "Falta DATABASE_URL. Copiá .env.example a .env y completá la cadena de conexión de Supabase.",
     );
   }
-  return postgres(url, {
-    max: 5,
-    prepare: false, // compatible con el pooler de Supabase
-    ssl: isLocalUrl(url) ? false : "require",
-    // Sin idle_timeout: la base está lejos (~240 ms por ida y vuelta) y abrir una
-    // conexión cuesta ~2 s, así que se mantienen vivas. Se renuevan cada ~40 min.
-    max_lifetime: 60 * 40,
-    connect_timeout: 15,
-    onnotice: () => {},
-    connection: { application_name: "pedidos-web" },
-    types: {
-      // bigint (ids de pedidos, count(*)) como number: entran de sobra en 2^53
-      bigint: {
-        to: 20,
-        from: [20],
-        serialize: (value: number) => String(value),
-        parse: (value: string) => Number(value),
-      },
-    },
+  return url;
+}
+
+// SSL como antes ("require"): cifrado, sin validar la CA de Supabase.
+export function pgConfig(url: string, max: number): pg.PoolConfig {
+  return {
+    connectionString: url,
+    max,
+    ssl: isLocalUrl(url) ? false : { rejectUnauthorized: false },
+    // La base está lejos (~240 ms por ida y vuelta) y abrir una conexión
+    // cuesta ~2 s: se mantienen vivas y se renuevan cada ~40 min.
+    idleTimeoutMillis: 0,
+    maxLifetimeSeconds: 60 * 40,
+    connectionTimeoutMillis: 15_000,
+    application_name: "pedidos-web",
+  };
+}
+
+// URL para las consultas de la app: modo transacción si es el pooler de Supabase.
+export function appUrl(): { url: string; transactionMode: boolean } {
+  const url = new URL(databaseUrl());
+  const pooler = url.hostname.endsWith("pooler.supabase.com");
+  // url.port es "" cuando la URL no lo escribe: para Postgres eso es 5432.
+  const port = url.port || "5432";
+  if (pooler && port === "5432" && process.env.DB_POOL_MODE !== "session") url.port = "6543";
+  return { url: url.toString(), transactionMode: pooler && url.port === "6543" };
+}
+
+function createClient(): PrismaClient {
+  const { url, transactionMode } = appUrl();
+  const max = Math.max(1, Number(process.env.DB_POOL_MAX) || (transactionMode ? 30 : 8));
+  const pool = (globalForDb.__pedidosPool ??= new pg.Pool(pgConfig(url, max)));
+  pool.on("error", (error) => {
+    // Una conexión ociosa que se cae no debe tirar abajo el servidor.
+    console.error("[db] conexión perdida:", error.message);
   });
+  return new PrismaClient({ adapter: new PrismaPg(pool) });
 }
 
-export function getSql(): Sql {
-  return (globalForDb.__pedidosSql ??= createClient());
+export function getPrisma(): PrismaClient {
+  return (globalForDb.__pedidosPrisma ??= createClient());
 }
 
-// `sql` se usa como `sql\`select ...\``; recién se conecta al primer uso.
-export const sql: Sql = new Proxy(function () {} as unknown as Sql, {
-  apply: (_target, _thisArg, args) =>
-    Reflect.apply(getSql() as unknown as (...a: unknown[]) => unknown, getSql(), args),
+// `prisma.products.findMany(...)`; recién se conecta al primer uso.
+export const prisma: PrismaClient = new Proxy({} as PrismaClient, {
   get: (_target, prop) => {
-    const client = getSql();
+    const client = getPrisma();
     const value = Reflect.get(client, prop, client);
     return typeof value === "function" ? value.bind(client) : value;
   },
 });
 
-// Abre una transacción y deja el nombre de quien actúa disponible para el
-// trigger de auditoría (`pedidos.actor`, solo dentro de la transacción).
-export async function withActor<T>(
-  actor: string,
-  fn: (tx: Sql) => Promise<T>,
-): Promise<T> {
-  const result = await getSql().begin(async (tx) => {
-    await tx`select set_config('pedidos.actor', ${actor}, true)`;
-    return fn(tx as unknown as Sql);
-  });
-  return result as T;
+// Conexión aparte para LISTEN (Prisma no lo soporta). LISTEN necesita el modo
+// sesión: si DATABASE_URL apunta al pooler en modo transacción (6543), se usa
+// el 5432 del mismo host.
+export function listenUrl(): string {
+  const url = new URL(process.env.DATABASE_LISTEN_URL ?? databaseUrl());
+  if (url.hostname.endsWith("pooler.supabase.com") && url.port === "6543") url.port = "5432";
+  return url.toString();
+}
+
+// Cierra todo (scripts).
+export async function disconnectDb(): Promise<void> {
+  await globalForDb.__pedidosPrisma?.$disconnect();
+  await globalForDb.__pedidosPool?.end();
+  globalForDb.__pedidosPrisma = undefined;
+  globalForDb.__pedidosPool = undefined;
 }

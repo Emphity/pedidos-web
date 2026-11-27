@@ -48,3 +48,6 @@ next-env.d.ts
 
 # configuración local de Claude Code
 .claude/
+
+# Prisma Client generado (pnpm db:generate / postinstall)
+/src/generated/prisma

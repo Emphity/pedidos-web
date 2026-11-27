@@ -1,0 +1,173 @@
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+  schemas  = ["pedidos"]
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model order_adjustments {
+  id         BigInt          @id @default(autoincrement())
+  order_id   BigInt
+  kind       tipo_diferencia
+  amount     Int
+  payment    medio_pago
+  reason     String          @default("")
+  created_by String
+  created_at DateTime        @default(now()) @db.Timestamptz(6)
+  settled_by String?
+  settled_at DateTime?       @db.Timestamptz(6)
+  orders     orders          @relation(fields: [order_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([order_id], map: "order_adjustments_order_idx")
+  @@index([created_at], map: "order_adjustments_pending_idx", where: raw("(settled_at IS NULL)"))
+  @@schema("pedidos")
+}
+
+model order_events {
+  id          BigInt         @id @default(autoincrement())
+  order_id    BigInt
+  from_status estado_pedido?
+  to_status   estado_pedido
+  actor       String?
+  created_at  DateTime       @default(now()) @db.Timestamptz(6)
+  orders      orders         @relation(fields: [order_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([order_id], map: "order_events_order_idx")
+  @@schema("pedidos")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model order_items {
+  id           BigInt    @id @default(autoincrement())
+  order_id     BigInt
+  product_id   Int
+  product_name String
+  category     categoria
+  unit_price   Int
+  qty          Int
+  removed      String[]  @default([])
+  added        String[]  @default([])
+  notes        String    @default("")
+  orders       orders    @relation(fields: [order_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  products     products  @relation(fields: [product_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([order_id], map: "order_items_order_idx")
+  @@schema("pedidos")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model orders {
+  id                BigInt              @id @default(autoincrement())
+  number            Int                 @unique @default(autoincrement())
+  token             String              @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  table_label       String?
+  customer_name     String
+  payment           medio_pago
+  transfer_name     String?
+  total             Int                 @default(0)
+  status            estado_pedido       @default(pendiente_pago)
+  verified_by       String?
+  rejection_reason  String?
+  claimed_by        String?
+  created_at        DateTime            @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime            @default(now()) @db.Timestamptz(6)
+  paid_at           DateTime?           @db.Timestamptz(6)
+  claimed_at        DateTime?           @db.Timestamptz(6)
+  ready_at          DateTime?           @db.Timestamptz(6)
+  delivered_at      DateTime?           @db.Timestamptz(6)
+  cancelled_at      DateTime?           @db.Timestamptz(6)
+  order_adjustments order_adjustments[]
+  order_events      order_events[]
+  order_items       order_items[]
+
+  @@index([status, created_at], map: "orders_status_idx")
+  @@schema("pedidos")
+}
+
+model pedidos_migrations {
+  name       String   @id
+  applied_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@schema("pedidos")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model products {
+  id          Int           @id @default(autoincrement())
+  name        String
+  description String        @default("")
+  price       Int
+  category    categoria     @default(comida)
+  ingredients String[]      @default([])
+  extras      String[]      @default([])
+  stock       Int           @default(0)
+  available   Boolean       @default(true)
+  sort        Int           @default(0)
+  created_at  DateTime      @default(now()) @db.Timestamptz(6)
+  order_items order_items[]
+
+  @@schema("pedidos")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model staff_users {
+  id         Int       @id @default(autoincrement())
+  name       String
+  role       rol_staff
+  pin_hash   String
+  active     Boolean   @default(true)
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@unique([name, role])
+  @@schema("pedidos")
+}
+
+enum tipo_diferencia {
+  devolver
+  cobrar
+
+  @@schema("pedidos")
+}
+
+enum categoria {
+  comida
+  bebida
+
+  @@schema("pedidos")
+}
+
+enum estado_pedido {
+  pendiente_pago
+  rechazado
+  en_cola
+  en_preparacion
+  listo
+  entregado
+  cancelado
+
+  @@schema("pedidos")
+}
+
+enum medio_pago {
+  efectivo
+  transferencia
+
+  @@schema("pedidos")
+}
+
+enum rol_staff {
+  admin
+  finanzas
+  cocina
+  mostrador
+
+  @@schema("pedidos")
+}

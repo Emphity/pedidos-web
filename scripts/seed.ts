@@ -1,6 +1,5 @@
 import { hashPin } from "../src/lib/pin";
 import { connectAdmin } from "./_connect";
-import { PG_TEXT_ARRAY } from "../src/lib/pg-types";
 
 // Carta del evento + usuarios del staff. Corre con la conexión de admin
 // (el rol de la app no puede insertar productos ni usuarios).
@@ -100,24 +99,26 @@ const STAFF = [
 ] as const;
 
 async function main() {
-  const sql = connectAdmin();
+  const client = await connectAdmin();
   try {
-    const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from pedidos.products`;
+    const {
+      rows: [{ n }],
+    } = await client.query<{ n: number }>("select count(*)::int as n from pedidos.products");
     if (n > 0) {
       console.log(`La carta ya tiene ${n} productos, no se repite.`);
     } else {
       let sort = 0;
       for (const p of MENU) {
         sort += 10;
-        await sql`
-          insert into pedidos.products
-            (name, description, price, category, ingredients, extras, stock, available, sort)
-          values (
-            ${p.name}, ${p.description}, ${p.price}, ${p.category ?? "comida"}::pedidos.categoria,
-            ${sql.array(p.ingredients ?? [], PG_TEXT_ARRAY)}::text[], ${sql.array(p.extras ?? [], PG_TEXT_ARRAY)}::text[],
-            ${p.stock}, true, ${sort}
-          )
-        `;
+        await client.query(
+          `insert into pedidos.products
+             (name, description, price, category, ingredients, extras, stock, available, sort)
+           values ($1, $2, $3, $4::pedidos.categoria, $5::text[], $6::text[], $7, true, $8)`,
+          [
+            p.name, p.description, p.price, p.category ?? "comida",
+            p.ingredients ?? [], p.extras ?? [], p.stock, sort,
+          ],
+        );
       }
       console.log(`Carta cargada: ${MENU.length} productos.`);
     }
@@ -130,15 +131,16 @@ async function main() {
         continue;
       }
       const hash = await hashPin(pin);
-      await sql`
-        insert into pedidos.staff_users (name, role, pin_hash)
-        values (${u.name}, ${u.role}::pedidos.rol_staff, ${hash})
-        on conflict (name, role) do update set pin_hash = excluded.pin_hash, active = true
-      `;
+      await client.query(
+        `insert into pedidos.staff_users (name, role, pin_hash)
+         values ($1, $2::pedidos.rol_staff, $3)
+         on conflict (name, role) do update set pin_hash = excluded.pin_hash, active = true`,
+        [u.name, u.role, hash],
+      );
       console.log(`Usuario ${u.name} (${u.role}) listo.`);
     }
   } finally {
-    await sql.end({ timeout: 5 });
+    await client.end();
   }
 }
 

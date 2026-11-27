@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { logoutAction } from "@/app/actions";
-import { useLiveEvents } from "@/components/client-utils";
+import { useLiveEvents, useLiveStatus } from "@/components/client-utils";
 import type { StaffRole, StaffSession } from "@/lib/types";
 import { allowedLinks } from "./staff-links";
 
@@ -25,6 +25,7 @@ export function StaffBar({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const liveStatus = useLiveStatus();
   const [lastEvent, setLastEvent] = useState<string | null>(null);
 
   useLiveEvents(() =>
@@ -86,11 +87,32 @@ export function StaffBar({
 
       <div className="ml-auto flex items-center gap-4">
         <span
+          role="status"
+          aria-live="polite"
           className="flex items-center gap-2 text-sm text-muted"
-          title="La pantalla se actualiza sola"
+          title={
+            liveStatus === "en_vivo"
+              ? "La pantalla se actualiza sola"
+              : liveStatus === "conectando"
+                ? "Reconectando con el servidor"
+                : "Sin conexión: la pantalla se actualiza cada pocos segundos"
+          }
         >
-          <span aria-hidden className="size-2.5 rounded-full bg-emerald-400" />
-          En vivo
+          <span
+            aria-hidden
+            className={`size-2.5 rounded-full ${
+              liveStatus === "en_vivo"
+                ? "bg-emerald-400"
+                : liveStatus === "conectando"
+                  ? "bg-amber-400"
+                  : "bg-red-500"
+            }`}
+          />
+          {liveStatus === "en_vivo"
+            ? "En vivo"
+            : liveStatus === "conectando"
+              ? "Reconectando…"
+              : "Sin conexión"}
           {lastEvent && (
             <span className="hidden font-mono text-xs tabular-nums sm:inline">
               · {lastEvent}

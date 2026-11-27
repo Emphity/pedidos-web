@@ -15,16 +15,27 @@ import {
   endStaffSession,
   getStaffSession,
   loginWithPin,
+  invalidateStaffCache,
   startStaffSession,
 } from "@/lib/session";
 import { rateLimit } from "@/lib/rate-limit";
 import { publish } from "@/lib/events";
+import {
+  adjustStock,
+  createAdjustment,
+  createStaffUser,
+  reopenAdjustment,
+  saveProduct,
+  settleAdjustment,
+  updateStaffUser,
+} from "@/lib/admin";
 import {
   UserError,
   acceptPayment,
   cancelOrder,
   cancelOrderByToken,
   claimOrder,
+  createManualOrder,
   createOrder,
   deliverOrder,
   getOrdersByTokens,
@@ -58,7 +69,7 @@ function failure(error: unknown): { ok: false; error: string } {
 
 // Todas las vistas del staff y la pantalla pública dependen de los pedidos.
 function revalidateViews(): void {
-  for (const path of ["/finanzas", "/cocina", "/mostrador", "/pantalla", "/staff"]) {
+  for (const path of ["/finanzas", "/cocina", "/mostrador", "/pantalla", "/staff", "/admin", "/pedir"]) {
     revalidatePath(path);
   }
 }
@@ -225,4 +236,62 @@ export async function setProductAvailabilityAction(
   available: boolean,
 ): Promise<ActionResult> {
   return staffAction(["finanzas"], () => setProductAvailability(productId, Boolean(available)));
+}
+
+// Plan de contingencia: cargar un pedido que se tomó en papel.
+export async function placeManualOrderAction(
+  input: unknown,
+): Promise<{ ok: true; number: number } | { ok: false; error: string }> {
+  let number = 0;
+  const res = await staffAction(["finanzas"], async (s) => {
+    ({ number } = await createManualOrder(input, s.name));
+  });
+  return res.ok ? { ok: true, number } : res;
+}
+
+// ---------------------------------------------------------------------
+// Administración (solo admin): carta, stock y accesos
+// ---------------------------------------------------------------------
+export async function saveProductAction(input: unknown, id?: number): Promise<ActionResult> {
+  return staffAction([], async () => {
+    await saveProduct(input, id);
+  });
+}
+
+export async function adjustStockAction(productId: number, delta: number): Promise<ActionResult> {
+  return staffAction([], async () => {
+    await adjustStock(productId, delta);
+  });
+}
+
+export async function createStaffUserAction(input: unknown): Promise<ActionResult> {
+  return staffAction([], async () => {
+    await createStaffUser(input);
+    invalidateStaffCache();
+  });
+}
+
+export async function updateStaffUserAction(id: number, input: unknown): Promise<ActionResult> {
+  return staffAction([], async (s) => {
+    await updateStaffUser(id, input, s.userId);
+    // Desactivar o cambiar el PIN corta la sesión abierta de esa persona ya.
+    invalidateStaffCache();
+  });
+}
+
+// ---------------------------------------------------------------------
+// Diferencias de plata (finanzas): pagó de más / de menos
+// ---------------------------------------------------------------------
+export async function createAdjustmentAction(input: unknown): Promise<ActionResult> {
+  return staffAction(["finanzas"], async (s) => {
+    await createAdjustment(input, s.name);
+  });
+}
+
+export async function settleAdjustmentAction(id: number): Promise<ActionResult> {
+  return staffAction(["finanzas"], (s) => settleAdjustment(id, s.name));
+}
+
+export async function reopenAdjustmentAction(id: number): Promise<ActionResult> {
+  return staffAction(["finanzas"], () => reopenAdjustment(id));
 }

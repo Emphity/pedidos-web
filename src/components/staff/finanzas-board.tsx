@@ -1,19 +1,27 @@
 "use client";
 
 import { useEffect, useMemo, useOptimistic, useState } from "react";
+import Link from "next/link";
 import {
   acceptPaymentAction,
   cancelOrderAction,
   rejectPaymentAction,
 } from "@/app/actions";
 import { elapsedLabel, formatMoney, statusLabel } from "@/lib/format";
+import type { AdjustmentView } from "@/lib/admin";
 import type { CatalogItem, StaffOrder } from "@/lib/types";
+import {
+  AdjustmentModal,
+  PendingAdjustmentsPanel,
+  type AdjustTarget,
+} from "./adjustments";
 import { CartaPanel } from "./carta-panel";
 import { Modal } from "./modal";
 import { OrderLines } from "./order-lines";
 import { ToastProvider } from "./toast";
 import { useNow } from "./use-now";
 import { useRun } from "./use-run";
+import { digitsToInt } from "./use-submit";
 
 type Lists = { pending: StaffOrder[]; rejected: StaffOrder[] };
 type Change =
@@ -65,6 +73,7 @@ export function FinanzasBoard(props: {
   rejected: StaffOrder[];
   approved: StaffOrder[];
   catalog: CatalogItem[];
+  adjustments: AdjustmentView[];
 }) {
   return (
     <ToastProvider>
@@ -78,11 +87,13 @@ function Board({
   rejected,
   approved,
   catalog,
+  adjustments,
 }: {
   pending: StaffOrder[];
   rejected: StaffOrder[];
   approved: StaffOrder[];
   catalog: CatalogItem[];
+  adjustments: AdjustmentView[];
 }) {
   const { run, pending: busy } = useRun();
   const now = useNow();
@@ -96,6 +107,17 @@ function Board({
   const [cancelTarget, setCancelTarget] = useState<StaffOrder | null>(null);
   const [acceptTarget, setAcceptTarget] = useState<StaffOrder | null>(null);
   const [cartaOpen, setCartaOpen] = useState(false);
+  const [adjTarget, setAdjTarget] = useState<AdjustTarget | null>(null);
+
+  function openAdjust(o: StaffOrder, extra: Partial<AdjustTarget> = {}) {
+    setAdjTarget({
+      orderId: o.id,
+      number: o.number,
+      customerName: o.customerName,
+      payment: o.payment,
+      ...extra,
+    });
+  }
 
   const visiblePending = lists.pending.filter((o) => matches(o, query));
   const visibleRejected = lists.rejected.filter((o) => matches(o, query));
@@ -145,7 +167,7 @@ function Board({
     function onKey(e: KeyboardEvent) {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.repeat || e.defaultPrevented) return;
-      if (rejectTarget || cancelTarget || acceptTarget || document.querySelector("dialog[open]") !== null) return;
+      if (rejectTarget || cancelTarget || acceptTarget || adjTarget || document.querySelector("dialog[open]") !== null) return;
       if (tab !== "verificar") return;
       const t = e.target;
       if (
@@ -189,6 +211,12 @@ function Board({
   return (
     <div className="mx-auto flex w-full max-w-[1500px] flex-1 flex-col gap-4 px-4 py-4">
       <div className="flex flex-wrap items-center gap-3">
+        <Link
+          href="/finanzas/papel"
+          className="flex min-h-12 items-center rounded-lg border border-gold px-4 font-semibold text-gold hover:bg-gold hover:text-background"
+        >
+          Cargar pedidos en papel
+        </Link>
         <div role="tablist" aria-label="Secciones" className="flex flex-wrap gap-1">
           {tabs.map((t) => (
             <button
@@ -244,6 +272,8 @@ function Board({
         </button>
       </div>
 
+      <PendingAdjustmentsPanel adjustments={adjustments} />
+
       <div className="flex flex-1 flex-col gap-4 lg:flex-row lg:items-start">
         <div
           role="tabpanel"
@@ -281,6 +311,7 @@ function Board({
                         }
                         onReject={() => setRejectTarget(o)}
                         onCancel={() => setCancelTarget(o)}
+                        onAdjust={() => openAdjust(o)}
                       />
                     </li>
                   ))}
@@ -374,6 +405,13 @@ function Board({
                     <span className="font-mono font-bold tabular-nums">
                       {formatMoney(o.total)}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => openAdjust(o)}
+                      className="min-h-12 rounded-lg border border-line px-3 text-sm font-semibold text-muted hover:border-gold hover:text-foreground"
+                    >
+                      Diferencia de plata
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -425,13 +463,20 @@ function Board({
                 </p>
               </div>
             ) : (
-              <p className="text-lg">
-                ¿Ya cobraste{" "}
-                <b className="font-mono tabular-nums">
-                  {formatMoney(acceptTarget.total)}
-                </b>{" "}
-                en efectivo?
-              </p>
+              <CashHelper
+                key={acceptTarget.id}
+                total={acceptTarget.total}
+                onNote={(kind, amount) => {
+                  const o = acceptTarget;
+                  setAcceptTarget(null);
+                  openAdjust(o, {
+                    kind,
+                    amount,
+                    payment: "efectivo",
+                    alsoAccept: () => acceptPaymentAction(o.id),
+                  });
+                }}
+              />
             )}
             {/* Aceptar va primero en el DOM (recibe el foco inicial); row-reverse lo deja a la derecha. */}
             <div className="flex flex-row-reverse justify-start gap-3">
@@ -454,6 +499,8 @@ function Board({
           </div>
         )}
       </Modal>
+
+      <AdjustmentModal target={adjTarget} onClose={() => setAdjTarget(null)} />
 
       <Modal
         open={rejectTarget !== null}
@@ -506,6 +553,73 @@ function Board({
   );
 }
 
+// Ayuda para el vuelto: "¿Con cuánto pagó?" es opcional y no bloquea nada.
+function CashHelper({
+  total,
+  onNote,
+}: {
+  total: number;
+  onNote: (kind: "devolver" | "cobrar", amount: number) => void;
+}) {
+  const [given, setGiven] = useState("");
+  const paid = digitsToInt(given);
+  const diff = paid - total;
+
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-lg">
+        ¿Ya cobraste{" "}
+        <b className="font-mono tabular-nums">{formatMoney(total)}</b> en
+        efectivo?
+      </p>
+      <label className="flex flex-col gap-1">
+        <span className="font-semibold">
+          ¿Con cuánto pagó?{" "}
+          <span className="font-normal text-muted">(opcional)</span>
+        </span>
+        <input
+          inputMode="numeric"
+          autoComplete="off"
+          value={given}
+          onChange={(e) => setGiven(e.target.value.replace(/\D/g, ""))}
+          placeholder="Ej: 5000"
+          className="min-h-14 rounded-xl border border-line bg-background px-4 font-mono text-3xl tabular-nums outline-none focus:border-gold"
+        />
+      </label>
+      <div role="status" aria-live="polite">
+        {paid > 0 && diff >= 0 && (
+          <p className="rounded-xl border-2 border-emerald-400 bg-emerald-400/10 px-4 py-3 font-mono text-3xl font-bold tabular-nums text-emerald-300">
+            {diff === 0 ? "Justo, sin vuelto" : `Vuelto: ${formatMoney(diff)}`}
+          </p>
+        )}
+        {paid > 0 && diff < 0 && (
+          <p className="rounded-xl border-2 border-flag bg-flag/15 px-4 py-3 font-mono text-3xl font-bold tabular-nums text-flag">
+            Faltan {formatMoney(-diff)}
+          </p>
+        )}
+      </div>
+      {paid > 0 && diff < 0 && (
+        <button
+          type="button"
+          onClick={() => onNote("cobrar", -diff)}
+          className="min-h-12 rounded-lg border-2 border-sky-400 px-4 text-lg font-bold text-sky-300 hover:bg-sky-400 hover:text-black"
+        >
+          Anotar diferencia: nos debe {formatMoney(-diff)}
+        </button>
+      )}
+      {paid > 0 && diff > 0 && (
+        <button
+          type="button"
+          onClick={() => onNote("devolver", diff)}
+          className="min-h-12 rounded-lg border-2 border-amber-400 px-4 text-lg font-bold text-amber-300 hover:bg-amber-400 hover:text-black"
+        >
+          No tengo vuelto: anotar {formatMoney(diff)} a devolver
+        </button>
+      )}
+    </div>
+  );
+}
+
 function Kbd({ children }: { children: React.ReactNode }) {
   return (
     <kbd className="rounded border border-line bg-card px-1.5 py-0.5 font-mono text-xs">
@@ -532,6 +646,7 @@ function PendingCard({
   onAccept,
   onReject,
   onCancel,
+  onAdjust,
 }: {
   order: StaffOrder;
   now: number;
@@ -541,6 +656,7 @@ function PendingCard({
   onAccept: () => void;
   onReject: () => void;
   onCancel: () => void;
+  onAdjust: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const transfer = o.payment === "transferencia";
@@ -626,6 +742,17 @@ function PendingCard({
           className="min-h-14 rounded-xl border-2 border-flag px-6 text-lg font-bold text-flag hover:bg-flag hover:text-white disabled:opacity-40"
         >
           Rechazar
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={(e) => {
+            e.stopPropagation();
+            onAdjust();
+          }}
+          className="min-h-12 rounded-lg border border-line px-4 font-semibold text-muted hover:border-gold hover:text-foreground disabled:opacity-40"
+        >
+          Diferencia de plata
         </button>
         <div className="relative ml-auto">
           <button
