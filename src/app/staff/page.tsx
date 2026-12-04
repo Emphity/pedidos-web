@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getStaffSession } from "@/lib/session";
+import { EstadoSistema } from "@/components/staff/estado-sistema";
 import { StaffBar } from "@/components/staff/staff-bar";
 import { allowedLinks } from "@/components/staff/staff-links";
 import { StaffLogin } from "@/components/staff/staff-login";
@@ -12,6 +13,7 @@ const DESCRIPTIONS: Record<string, string> = {
   "/finanzas": "Verificá pagos, aceptá o rechazá y manejá la carta.",
   "/cocina": "Tomá pedidos, prepará y marcá listos.",
   "/mostrador": "Entregá los pedidos que están listos.",
+  "/admin": "Carta, stock, accesos y caja.",
 };
 
 // Solo rutas internas: evita redirecciones abiertas desde ?next=.
@@ -72,7 +74,38 @@ export default async function StaffPage({
               </Link>
             </li>
           )}
+          {(session.role === "admin" || session.role === "cocina") && (
+            <li>
+              <Link
+                href="/cocina/tv"
+                className="flex h-full min-h-32 flex-col justify-between rounded-2xl border border-line bg-card p-5 hover:border-gold"
+              >
+                <span className="font-display text-3xl uppercase tracking-wide">
+                  Cocina en la TV
+                </span>
+                <span className="mt-2 text-muted">
+                  Tablero grande para el televisor de la cocina.
+                </span>
+              </Link>
+            </li>
+          )}
+          {(session.role === "admin" || session.role === "finanzas") && (
+            <li>
+              <Link
+                href="/staff/contingencia"
+                className="flex h-full min-h-32 flex-col justify-between rounded-2xl border border-line bg-card p-5 hover:border-gold"
+              >
+                <span className="font-display text-3xl uppercase tracking-wide">
+                  Plan de contingencia
+                </span>
+                <span className="mt-2 text-muted">
+                  Hoja para imprimir si se cae el sistema.
+                </span>
+              </Link>
+            </li>
+          )}
         </ul>
+        {session.role === "admin" && <EstadoSistema />}
       </main>
     </>
   );

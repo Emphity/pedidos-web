@@ -12,7 +12,7 @@ import type {
 } from "@/lib/types";
 import { formatMoney } from "@/lib/format";
 import { placeOrderAction, trackOrdersAction } from "@/app/actions";
-import { useLiveEvents } from "@/components/client-utils";
+import { useJitteredCall, useLiveEvents, useLiveStatus } from "@/components/client-utils";
 import {
   CART_INIT,
   CHECKOUT_INIT,
@@ -44,6 +44,7 @@ import { HojaProducto } from "./hoja-producto";
 import { Seguimiento } from "./seguimiento";
 import { TalonCompacto } from "./talon";
 import { alertOrderReady, registerWorkerIfGranted } from "./avisos";
+import { AyudaPedir } from "./ayuda-pedir";
 
 const TWO_HOURS = 2 * 60 * 60 * 1000;
 const isFinal = (s: OrderStatus | null) => s === "entregado" || s === "cancelado";
@@ -401,13 +402,23 @@ export function PedirApp({
   }, [hydrated, tokenKey, refresh]);
 
   const anyActive = hydrated && orders.some((o) => !isFinal(o.lastStatus));
+  const liveStatus = useLiveStatus();
+  const isLive = liveStatus === "en_vivo";
+  // con el canal en vivo el polling es solo respaldo (30 s); sin él, cada 4 s
   useEffect(() => {
     if (!anyActive) return;
-    const id = setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
-    }, 4000);
+    const id = setInterval(
+      () => {
+        if (document.visibilityState === "visible") void refresh();
+      },
+      isLive ? 30_000 : 4000,
+    );
     return () => clearInterval(id);
-  }, [anyActive, refresh]);
+  }, [anyActive, isLive, refresh]);
+
+  // ante un evento en vivo refresca con retraso aleatorio (0-1200 ms) para no
+  // pegarle al servidor todos los teléfonos a la vez
+  const onLiveEvent = useJitteredCall(() => void refresh(), 1200);
 
   // reloj para "hace X min" y limpieza de pedidos finalizados hace más de 2 h
   useEffect(() => {
@@ -493,6 +504,7 @@ export function PedirApp({
           Mis pedidos <span className="font-mono tabular-nums text-gold">({orders.length})</span>
         </button>
       )}
+      {hydrated && !loadError && <AyudaPedir />}
     </header>
   );
 
@@ -595,13 +607,23 @@ export function PedirApp({
             />
           </>
         ) : (
-          <Seguimiento
-            orders={orders}
-            live={live}
-            now={now}
-            onRefresh={() => void refresh()}
-            onNewOrder={() => navigate("carta")}
-          />
+          <>
+            {anyActive && liveStatus === "sin_conexion" && (
+              <p
+                role="status"
+                className="mb-3 rounded-xl border border-line bg-card px-4 py-3 text-sm text-muted"
+              >
+                Sin conexión. Tu pedido sigue en marcha; esta pantalla se actualiza sola al volver la señal.
+              </p>
+            )}
+            <Seguimiento
+              orders={orders}
+              live={live}
+              now={now}
+              onRefresh={() => void refresh()}
+              onNewOrder={() => navigate("carta")}
+            />
+          </>
         )}
       </main>
 
@@ -647,7 +669,7 @@ export function PedirApp({
         />
       )}
 
-      {anyActive && <LiveBridge onEvent={() => void refresh()} />}
+      {anyActive && <LiveBridge onEvent={onLiveEvent} />}
 
       <div aria-live="polite" className="sr-only">
         {readyNumbers.length > 0 ? `Tu pedido número ${readyNumbers.join(", ")} está listo.` : ""}

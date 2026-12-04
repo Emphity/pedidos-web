@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect } from "react";
 import type { CheckoutDraft, PaymentMethod } from "@/lib/types";
 import { formatMoney } from "@/lib/format";
 import { PAYMENT_INFO, paymentInfoIncomplete } from "./pago-info";
@@ -44,19 +43,9 @@ function CopyRow({ label, value }: { label: string; value: string }) {
 }
 
 export function Checkout({ draft, onChange, total, count, pending, error, onSubmit }: Props) {
-  // Sin datos de cuenta cargados no se puede transferir: se fuerza efectivo al
-  // renderizar (el borrador guardado no se toca).
-  const transferDisabled = paymentInfoIncomplete();
-  const payment: PaymentMethod = transferDisabled ? "efectivo" : draft.payment;
+  const payment: PaymentMethod = draft.payment;
   const isTransfer = payment === "transferencia";
-
-  // pedir-app envía draft.payment tal cual: si quedó "transferencia" guardado,
-  // lo alineamos con lo que se ve (solo cambia ese campo del borrador).
-  useEffect(() => {
-    if (transferDisabled && draft.payment !== "efectivo") {
-      onChange({ ...draft, payment: "efectivo" });
-    }
-  });
+  const infoIncomplete = paymentInfoIncomplete();
   const missingName = draft.customerName.trim().length === 0;
   const missingHolder = isTransfer && draft.transferName.trim().length === 0;
   const blocked = missingName || missingHolder;
@@ -113,13 +102,10 @@ export function Checkout({ draft, onChange, total, count, pending, error, onSubm
         <div className="mt-1.5 grid grid-cols-2 gap-2">
           {OPTIONS.map((o) => {
             const active = payment === o.id;
-            const off = o.id === "transferencia" && transferDisabled;
             return (
               <label
                 key={o.id}
-                className={`flex min-h-12 items-center justify-center rounded-xl border px-3 text-base font-semibold transition-colors has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-gold ${
-                  off ? "cursor-not-allowed opacity-50" : "cursor-pointer"
-                } ${
+                className={`flex min-h-12 cursor-pointer items-center justify-center rounded-xl border px-3 text-base font-semibold transition-colors has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-gold ${
                   active
                     ? "border-gold bg-gold text-background"
                     : "border-line bg-card"
@@ -130,7 +116,6 @@ export function Checkout({ draft, onChange, total, count, pending, error, onSubm
                   name="pago"
                   value={o.id}
                   checked={active}
-                  disabled={off}
                   onChange={() => onChange({ ...draft, payment: o.id })}
                   className="sr-only"
                 />
@@ -139,22 +124,26 @@ export function Checkout({ draft, onChange, total, count, pending, error, onSubm
             );
           })}
         </div>
-        {transferDisabled && (
-          <p className="mt-2 text-sm text-muted">
-            Por ahora solo efectivo: pagás en la mesa de finanzas.
-          </p>
-        )}
       </fieldset>
 
       {isTransfer ? (
         <div className="mt-4 rounded-2xl border border-line bg-card p-4">
-          <p className="text-sm font-semibold">Transferí {formatMoney(total)} a:</p>
-          <div className="mt-1 divide-y divide-line">
-            <CopyRow label="Alias" value={PAYMENT_INFO.alias} />
-            <CopyRow label="CBU" value={PAYMENT_INFO.cbu} />
-            <CopyRow label="Titular de la cuenta" value={PAYMENT_INFO.titular} />
-            <CopyRow label="Banco" value={PAYMENT_INFO.banco} />
-          </div>
+          {infoIncomplete ? (
+            <p className="text-sm">
+              Pedí el alias para transferir en la mesa de finanzas. Después escribí acá el
+              nombre de quien transfiere para que podamos encontrar tu pago.
+            </p>
+          ) : (
+            <>
+              <p className="text-sm font-semibold">Transferí {formatMoney(total)} a:</p>
+              <div className="mt-1 divide-y divide-line">
+                <CopyRow label="Alias" value={PAYMENT_INFO.alias} />
+                <CopyRow label="CBU" value={PAYMENT_INFO.cbu} />
+                <CopyRow label="Titular de la cuenta" value={PAYMENT_INFO.titular} />
+                <CopyRow label="Banco" value={PAYMENT_INFO.banco} />
+              </div>
+            </>
+          )}
           <div className="mt-3">
             <label htmlFor="co-titular" className="text-sm font-semibold">
               Nombre del titular que transfiere

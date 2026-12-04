@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import {
   useEffect,
   useMemo,
@@ -16,6 +17,8 @@ import {
 import type { StaffOrder, StaffSession } from "@/lib/types";
 import { Modal } from "./modal";
 import { OrderLines } from "./order-lines";
+import { produccion } from "./produccion";
+import { ProduccionStrip } from "./produccion-strip";
 import { StaffBar } from "./staff-bar";
 import { ToastProvider } from "./toast";
 import { setLocalValue, useLocalValue } from "./use-local";
@@ -225,6 +228,7 @@ function Board({
     else void document.documentElement.requestFullscreen?.();
   }
 
+  const items = produccion([...lists.queue, ...lists.preparing]);
   const compactQueue = lists.queue.length > 4;
   const compactPrep = lists.preparing.length > 4;
 
@@ -233,6 +237,12 @@ function Board({
       <StaffBar session={session} hidden={fullscreen} />
 
       <div className="flex items-center justify-end gap-2 px-4 pt-2">
+        <Link
+          href="/cocina/tv"
+          className="mr-auto flex min-h-12 items-center rounded-lg border border-line px-4 text-base font-semibold text-muted hover:text-foreground"
+        >
+          Abrir vista TV
+        </Link>
         <button
           type="button"
           aria-pressed={!muted}
@@ -254,6 +264,8 @@ function Board({
           {fullscreen ? "Salir de pantalla completa" : "Pantalla completa"}
         </button>
       </div>
+
+      <ProduccionStrip items={items} />
 
       <main className="grid min-h-0 flex-1 grid-cols-1 grid-rows-2 gap-4 p-4 lg:grid-cols-2 lg:grid-rows-1">
         <Column
