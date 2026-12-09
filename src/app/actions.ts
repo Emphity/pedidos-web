@@ -9,6 +9,8 @@ import type {
   PlaceOrderResult,
   StaffRole,
   StaffSession,
+  StockItem,
+  SyncCartResult,
 } from "@/lib/types";
 import {
   ROLE_HOME,
@@ -19,7 +21,8 @@ import {
   startStaffSession,
 } from "@/lib/session";
 import { rateLimit } from "@/lib/rate-limit";
-import { publish } from "@/lib/events";
+import { publish, publishStock } from "@/lib/events";
+import { getStockCached, startHoldSweeper, syncCartHolds } from "@/lib/stock";
 import {
   adjustStock,
   createAdjustment,
@@ -85,9 +88,40 @@ export async function placeOrderAction(input: PlaceOrderInput): Promise<PlaceOrd
     const placed = await createOrder(input);
     revalidateViews();
     publish();
+    publishStock();
     return { ok: true, token: placed.token, number: placed.number };
   } catch (error) {
     return failure(error);
+  }
+}
+
+// Deja reservado en la base lo que hay en el carrito (y libera lo que se sacó).
+// Devuelve, para cada producto, cuánto quedó reservado y cuánto queda libre.
+export async function syncCartAction(
+  session: string,
+  wanted: Record<string, number>,
+): Promise<SyncCartResult> {
+  try {
+    startHoldSweeper();
+    if (!rateLimit(await clientKey("cart"), 180, 60_000)) {
+      return { ok: false, error: "Demasiados cambios seguidos, esperá un momento" };
+    }
+    const items = await syncCartHolds(String(session), wanted);
+    publishStock();
+    return { ok: true, items };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+// Lo que queda de cada producto (compartido entre todos los celulares).
+export async function getStockAction(): Promise<StockItem[] | null> {
+  try {
+    if (!rateLimit(await clientKey("stock"), 120, 60_000)) return null;
+    return await getStockCached();
+  } catch (error) {
+    console.error("[actions] stock", error);
+    return null;
   }
 }
 
@@ -118,6 +152,7 @@ export async function resubmitTransferAction(
     await resubmitTransfer(String(token), String(transferName ?? ""));
     revalidateViews();
     publish();
+    publishStock();
     return { ok: true };
   } catch (error) {
     return failure(error);
@@ -132,6 +167,7 @@ export async function cancelMyOrderAction(token: string): Promise<ActionResult> 
     await cancelOrderByToken(String(token));
     revalidateViews();
     publish();
+    publishStock();
     return { ok: true };
   } catch (error) {
     return failure(error);
@@ -193,6 +229,7 @@ async function staffAction(
     await run(session);
     revalidateViews();
     publish();
+    publishStock();
     return { ok: true };
   } catch (error) {
     return failure(error);

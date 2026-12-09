@@ -226,6 +226,16 @@ function ProductCard({
               {p.stock}
             </dd>
           </div>
+          {p.held > 0 && (
+            <div>
+              <dt className="text-sm uppercase tracking-wide text-muted">
+                En carritos
+              </dt>
+              <dd className="font-mono text-4xl font-bold tabular-nums text-muted">
+                {p.held}
+              </dd>
+            </div>
+          )}
           <div>
             <dt className="text-sm uppercase tracking-wide text-muted">
               Vendidos
@@ -495,7 +505,10 @@ function ProductForm({
           />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="font-semibold">Stock</span>
+          <span className="font-semibold">Stock libre</span>
+          <span className="text-sm text-muted">
+            Sin contar lo que está en carritos de clientes.
+          </span>
           <input
             inputMode="numeric"
             autoComplete="off"

@@ -28,10 +28,11 @@ export type AdminProduct = {
   category: Category;
   ingredients: string[];
   extras: string[];
-  stock: number;
+  stock: number; // libre: lo reservado en carritos ya está descontado
   available: boolean;
   sort: number;
   sold: number; // unidades vendidas (pedidos no cancelados)
+  held: number; // reservadas ahora en carritos de clientes (aún sin pedir)
 };
 
 export async function listProductsAdmin(): Promise<AdminProduct[]> {
@@ -43,7 +44,11 @@ export async function listProductsAdmin(): Promise<AdminProduct[]> {
              select sum(i.qty)::int from pedidos.order_items i
              join pedidos.orders o on o.id = i.order_id
              where i.product_id = p.id and o.status <> 'cancelado'
-           ), 0) as sold
+           ), 0) as sold,
+           coalesce((
+             select sum(h.qty)::int from pedidos.cart_holds h
+             where h.product_id = p.id and h.expires_at > now()
+           ), 0) as held
     from pedidos.products p
     order by p.sort, p.id
   `;

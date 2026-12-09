@@ -14,7 +14,12 @@ import { useRouter } from "next/navigation";
 //   - se cierra cuando la pestaña queda oculta y se reabre al volver a verse.
 // ---------------------------------------------------------------------------
 
-type Listener = () => void;
+// Temas: "orders" (algún pedido cambió) y "stock" (lo que queda de cada
+// producto; trae el dato en `payload`). Al reconectar, volver a la pestaña o
+// recuperar el foco se avisa a todos sin payload, para que se pongan al día.
+export type LiveTopic = "orders" | "stock";
+export type StockPush = Array<[id: number, stock: number, available: 0 | 1]>;
+type Entry = { topic: LiveTopic; fn: (payload?: StockPush) => void };
 
 // Estado real de la conexión en vivo.
 export type LiveStatus = "conectando" | "en_vivo" | "sin_conexion";
@@ -71,34 +76,57 @@ export function useJitteredCall(fn: () => void, maxMs = 1200): () => void {
   };
 }
 
-const listeners = new Set<Listener>();
+const listeners = new Set<Entry>();
 let source: EventSource | null = null;
+let sourceHasStock = false;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let retryMs = 1000;
 let docListenersOn = false;
 
-function notifyAll() {
+function notify(topic: LiveTopic | null, payload?: StockPush) {
   if (document.visibilityState !== "visible") return;
-  for (const listener of listeners) {
+  for (const entry of listeners) {
+    if (topic && entry.topic !== topic) continue;
     try {
-      listener();
+      entry.fn(payload);
     } catch {
       // un oyente roto no frena a los demás
     }
   }
 }
 
+function notifyAll() {
+  notify(null);
+}
+
+function onMessage(e: MessageEvent) {
+  const data = typeof e.data === "string" ? e.data : "";
+  if (data === "changed") notify("orders");
+  else if (data.startsWith("s:")) {
+    let payload: StockPush | undefined;
+    try {
+      payload = JSON.parse(data.slice(2)) as StockPush;
+    } catch {
+      payload = undefined;
+    }
+    notify("stock", Array.isArray(payload) ? payload : undefined);
+  } else notifyAll(); // "connected": ponerse al día
+}
+
+const wantsStock = () => [...listeners].some((l) => l.topic === "stock");
+
 function open() {
   if (source || listeners.size === 0 || document.visibilityState !== "visible") return;
   clearTimeout(retryTimer);
-  const es = new EventSource("/api/events");
+  sourceHasStock = wantsStock();
+  const es = new EventSource(sourceHasStock ? "/api/events?stock=1" : "/api/events");
   source = es;
   setStatus(navigator.onLine === false ? "sin_conexion" : "conectando");
   es.onopen = () => {
     retryMs = 1000;
     setStatus("en_vivo");
   };
-  es.onmessage = notifyAll;
+  es.onmessage = onMessage;
   es.onerror = () => {
     if (source !== es) return;
     // EventSource reintenta solo mientras no esté CLOSED; si se cerró, reabrimos.
@@ -149,8 +177,10 @@ function onFocus() {
   notifyAll();
 }
 
-function subscribe(listener: Listener): () => void {
-  listeners.add(listener);
+function subscribe(entry: Entry): () => void {
+  listeners.add(entry);
+  // Si ya había conexión sin stock y ahora alguien lo quiere, se reabre.
+  if (entry.topic === "stock" && source && !sourceHasStock) close();
   if (!docListenersOn) {
     docListenersOn = true;
     document.addEventListener("visibilitychange", onVisibility);
@@ -161,7 +191,7 @@ function subscribe(listener: Listener): () => void {
   if (navigator.onLine === false) setStatus("sin_conexion");
   open();
   return () => {
-    listeners.delete(listener);
+    listeners.delete(entry);
     if (listeners.size === 0) {
       close();
       document.removeEventListener("visibilitychange", onVisibility);
@@ -182,7 +212,19 @@ export function useLiveEvents(onEvent: () => void) {
     callbackRef.current = onEvent;
   });
 
-  useEffect(() => subscribe(() => callbackRef.current()), []);
+  useEffect(() => subscribe({ topic: "orders", fn: () => callbackRef.current() }), []);
+}
+
+// Llama a onStock con lo que queda de cada producto cada vez que cambia. Sin
+// payload (al conectar, volver a la pestaña o recuperar el foco) hay que
+// pedirlo.
+export function useLiveStock(onStock: (payload?: StockPush) => void) {
+  const callbackRef = useRef(onStock);
+  useEffect(() => {
+    callbackRef.current = onStock;
+  });
+
+  useEffect(() => subscribe({ topic: "stock", fn: (p) => callbackRef.current(p) }), []);
 }
 
 // Refresca el server component actual en cada evento en vivo, más un

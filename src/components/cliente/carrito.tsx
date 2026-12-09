@@ -2,7 +2,7 @@
 
 import type { CartLine, CatalogItem } from "@/lib/types";
 import { formatMoney } from "@/lib/format";
-import { cartTotals, lineIssue, MAX_QTY } from "./cart-utils";
+import { cartTotals, lineIssue, LOW_STOCK, MAX_QTY } from "./cart-utils";
 
 export function OpcionesChips({
   removed,
@@ -42,6 +42,7 @@ export function OpcionesChips({
 type Props = {
   lines: CartLine[];
   byId: Map<number, CatalogItem>;
+  remainingOf: (p: CatalogItem) => number;
   undo: { name: string } | null;
   onEdit: (line: CartLine) => void;
   onQty: (lineId: string, qty: number) => void;
@@ -54,6 +55,7 @@ type Props = {
 export function Carrito({
   lines,
   byId,
+  remainingOf,
   undo,
   onEdit,
   onQty,
@@ -102,6 +104,8 @@ export function Carrito({
         {lines.map((l) => {
           const p = byId.get(l.productId);
           const issue = lineIssue(l, byId);
+          const left = p && !issue ? remainingOf(p) : 0;
+          const noMore = Boolean(p && !issue && left <= 0);
           return (
             <li
               key={l.lineId}
@@ -120,6 +124,19 @@ export function Carrito({
                     </p>
                   )}
                   <OpcionesChips removed={l.removed} added={l.added} notes={l.notes} />
+                  {noMore ? (
+                    <p className="mt-1 text-xs font-semibold text-gold">
+                      Te llevás los últimos: no quedan más.
+                    </p>
+                  ) : (
+                    p &&
+                    !issue &&
+                    left <= LOW_STOCK && (
+                      <p className="mt-1 text-xs font-semibold text-[#ff7a8a]">
+                        {left === 1 ? "Queda 1 más." : `Quedan ${left} más.`}
+                      </p>
+                    )
+                  )}
                 </div>
                 {p && !issue && (
                   <p className="shrink-0 font-mono font-semibold tabular-nums text-gold">
@@ -155,8 +172,11 @@ export function Carrito({
                       type="button"
                       onClick={() => onQty(l.lineId, Math.min(MAX_QTY, l.qty + 1))}
                       disabled={l.qty >= MAX_QTY}
-                      aria-label="Una más"
-                      className="h-12 w-12 text-2xl leading-none text-gold disabled:opacity-40"
+                      aria-disabled={noMore}
+                      aria-label={noMore ? "No quedan más" : "Una más"}
+                      className={`h-12 w-12 text-2xl leading-none text-gold disabled:opacity-40 ${
+                        noMore ? "opacity-40" : ""
+                      }`}
                     >
                       +
                     </button>

@@ -11,32 +11,58 @@ import type {
   OrderStatus,
 } from "@/lib/types";
 import { formatMoney } from "@/lib/format";
-import { placeOrderAction, trackOrdersAction } from "@/app/actions";
-import { useJitteredCall, useLiveEvents, useLiveStatus } from "@/components/client-utils";
+import {
+  getStockAction,
+  placeOrderAction,
+  syncCartAction,
+  trackOrdersAction,
+} from "@/app/actions";
+import {
+  useJitteredCall,
+  useLiveEvents,
+  useLiveStatus,
+  useLiveStock,
+  type StockPush,
+} from "@/components/client-utils";
 import {
   CART_INIT,
   CHECKOUT_INIT,
   DRAFT_INIT,
+  HELD_INIT,
   KEYS,
   ORDERS_INIT,
   STR_INIT,
   VIEW_INIT,
   isView,
+  newSessionId,
   readTokenCookie,
   sanitizeCart,
   sanitizeCheckout,
   sanitizeDraft,
+  sanitizeHeld,
   sanitizeOrders,
+  sanitizeSession,
   sanitizeStr,
   sanitizeView,
   useHydrated,
   usePersistentState,
   writeTokenCookie,
+  type Held,
   type OrderRef,
   type SheetDraft,
   type View,
 } from "./storage";
-import { cartTotals, lineIssue, MAX_QTY, newLineId, sameConfig } from "./cart-utils";
+import {
+  cartQty,
+  cartTotals,
+  clampProduct,
+  lineIssue,
+  MAX_QTY,
+  newLineId,
+  remainingFor,
+  sameConfig,
+  wantedByProduct,
+} from "./cart-utils";
 import { Carta } from "./carta";
 import { Carrito } from "./carrito";
 import { Checkout } from "./checkout";
@@ -50,11 +76,40 @@ const TWO_HOURS = 2 * 60 * 60 * 1000;
 const isFinal = (s: OrderStatus | null) => s === "entregado" || s === "cancelado";
 
 type Live = Record<string, ClientOrderView | null | undefined>;
+type StockOverride = Record<number, { stock: number; available: boolean }>;
+
+// Cada cuánto se renueva la reserva del carrito (vence a los 10 min en el servidor).
+const HOLD_RENEW_MS = 2 * 60 * 1000;
 
 // Solo se monta cuando hay pedidos activos: abre el canal en vivo (SSE).
 function LiveBridge({ onEvent }: { onEvent: () => void }) {
   useLiveEvents(onEvent);
   return null;
+}
+
+// Stock en vivo: lo que queda de cada producto, al instante.
+function StockBridge({ onStock }: { onStock: (payload?: StockPush) => void }) {
+  useLiveStock(onStock);
+  return null;
+}
+
+function AvisoStock({ text, onClose }: { text: string; onClose: () => void }) {
+  return (
+    <div
+      role="alert"
+      className="fixed inset-x-4 top-4 z-[55] mx-auto flex max-w-md items-start gap-3 rounded-2xl border border-flag bg-soft px-4 py-3 shadow-xl"
+    >
+      <p className="flex-1 text-sm font-semibold leading-snug">{text}</p>
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="Cerrar aviso"
+        className="-my-2 -mr-2 flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-xl text-muted"
+      >
+        ×
+      </button>
+    </div>
+  );
 }
 
 function Esqueleto() {
@@ -129,6 +184,14 @@ export function PedirApp({
     sanitizeOrders,
   );
   const [mesaQr, setMesaQr] = usePersistentState(KEYS.mesaQr, STR_INIT, sanitizeStr);
+  const [holdSession, setHoldSession] = usePersistentState(
+    KEYS.holdSession,
+    STR_INIT,
+    sanitizeSession,
+  );
+  const [held, setHeld] = usePersistentState<Held>(KEYS.held, HELD_INIT, sanitizeHeld);
+  const [stockOverride, setStockOverride] = useState<StockOverride>({});
+  const [stockNotice, setStockNotice] = useState<string | null>(null);
 
   const [live, setLive] = useState<Live>({});
   const [now, setNow] = useState(() => Date.now());
@@ -138,7 +201,19 @@ export function PedirApp({
   const [pending, startTransition] = useTransition();
   const mainRef = useRef<HTMLElement>(null);
 
-  const byId = useMemo(() => new Map(catalog.map((p) => [p.id, p])), [catalog]);
+  // La carta con el stock en vivo encima (lo que llega del servidor después de cargar).
+  const liveCatalog = useMemo(
+    () =>
+      catalog.map((p) => {
+        const o = stockOverride[p.id];
+        return o ? { ...p, stock: o.stock, available: o.available } : p;
+      }),
+    [catalog, stockOverride],
+  );
+  const byId = useMemo(() => new Map(liveCatalog.map((p) => [p.id, p])), [liveCatalog]);
+  const heldOf = (id: number) => held[String(id)] ?? 0;
+  // Cuántas unidades más de ese producto se pueden sumar al carrito.
+  const remainingOf = (p: CatalogItem) => remainingFor(p, heldOf(p.id), cartQty(cart, p.id));
   const totals = cartTotals(cart, byId);
   const cartIssues = cart.filter((l) => lineIssue(l, byId)).length;
 
@@ -253,8 +328,22 @@ export function PedirApp({
     [setCart],
   );
 
-  const quickAdd = (p: CatalogItem) =>
+  const noMore = (p: CatalogItem) =>
+    setStockNotice(
+      !p.available
+        ? `${p.name} no está disponible por ahora.`
+        : cartQty(cart, p.id) > 0
+          ? `No quedan más ${p.name}: ya tenés en tu pedido los últimos.`
+          : `${p.name} se agotó.`,
+    );
+
+  const quickAdd = (p: CatalogItem) => {
+    if (remainingOf(p) <= 0) {
+      noMore(p);
+      return;
+    }
     addLine({ productId: p.id, qty: 1, removed: [], added: [], notes: "" });
+  };
 
   const removeLine = (lineId: string) => {
     const index = cart.findIndex((l) => l.lineId === lineId);
@@ -274,8 +363,17 @@ export function PedirApp({
   };
 
   const setQty = (lineId: string, qty: number) => {
-    if (qty < 1) removeLine(lineId);
-    else setCart((prev) => prev.map((l) => (l.lineId === lineId ? { ...l, qty } : l)));
+    if (qty < 1) {
+      removeLine(lineId);
+      return;
+    }
+    const line = cart.find((l) => l.lineId === lineId);
+    const p = line ? byId.get(line.productId) : undefined;
+    if (line && p && qty > line.qty && remainingOf(p) < qty - line.qty) {
+      noMore(p);
+      return;
+    }
+    setCart((prev) => prev.map((l) => (l.lineId === lineId ? { ...l, qty } : l)));
   };
 
   const restoreLine = () => {
@@ -295,12 +393,25 @@ export function PedirApp({
     return () => clearTimeout(t);
   }, [undo]);
 
+  // Máximo que se puede elegir en la hoja: lo que queda libre más lo que ya
+  // ocupa la línea que se está editando.
+  const sheetMax = (() => {
+    if (!draft || !sheetProduct) return MAX_QTY;
+    const own = draft.lineId ? (cart.find((l) => l.lineId === draft.lineId)?.qty ?? 0) : 0;
+    return Math.min(MAX_QTY, remainingOf(sheetProduct) + own);
+  })();
+
   const confirmSheet = () => {
     if (!draft) return;
+    if (sheetProduct && sheetMax <= 0) {
+      noMore(sheetProduct);
+      closeSheet();
+      return;
+    }
     addLine(
       {
         productId: draft.productId,
-        qty: draft.qty,
+        qty: Math.min(draft.qty, sheetMax),
         removed: draft.removed,
         added: draft.added,
         notes: draft.notes.trim(),
@@ -308,6 +419,145 @@ export function PedirApp({
       draft.lineId,
     );
     closeSheet();
+  };
+
+  // ---------- reservas de stock ----------
+  // Lo que hay en el carrito queda reservado en la base: los demás ven que
+  // queda menos y nadie puede llevarse lo que ya está en un carrito. Si
+  // alguien se adelantó, el servidor da lo que queda y acá se ajusta el carrito.
+  useEffect(() => {
+    if (hydrated && !holdSession) setHoldSession(newSessionId());
+  }, [hydrated, holdSession, setHoldSession]);
+
+  useEffect(() => {
+    if (!stockNotice) return;
+    const t = setTimeout(() => setStockNotice(null), 8000);
+    return () => clearTimeout(t);
+  }, [stockNotice]);
+
+  const cartRef = useRef(cart);
+  const byIdRef = useRef(byId);
+  const submittingRef = useRef(false);
+  useEffect(() => {
+    cartRef.current = cart;
+    byIdRef.current = byId;
+  });
+  const sync = useRef({ inFlight: false, dirty: false });
+  const runSyncRef = useRef<() => Promise<void>>(async () => {});
+
+  const runSync = useCallback(async () => {
+    const st = sync.current;
+    if (!holdSession) return;
+    if (st.inFlight || submittingRef.current) {
+      st.dirty = true;
+      return;
+    }
+    st.inFlight = true;
+    const wanted = wantedByProduct(cartRef.current);
+    let res: Awaited<ReturnType<typeof syncCartAction>> | null = null;
+    try {
+      res = await syncCartAction(holdSession, wanted);
+    } catch {
+      res = null; // sin conexión: se reintenta con el próximo cambio o renovación
+    }
+    st.inFlight = false;
+
+    if (res?.ok) {
+      const nextOverride: StockOverride = {};
+      const nextHeld: Held = {};
+      for (const it of res.items) {
+        nextOverride[it.id] = { stock: it.stock, available: it.available };
+        if (it.held > 0) nextHeld[String(it.id)] = it.held;
+      }
+      setStockOverride(nextOverride);
+      setHeld(nextHeld);
+
+      // Lo que pidió y no le pudieron dar (alguien se adelantó o se agotó).
+      const short: { id: number; got: number; available: boolean }[] = [];
+      for (const [k, want] of Object.entries(wanted)) {
+        const got = nextHeld[k] ?? 0;
+        if (got < want) {
+          short.push({ id: Number(k), got, available: nextOverride[Number(k)]?.available ?? false });
+        }
+      }
+      if (short.length > 0) {
+        setCart((prev) => short.reduce((acc, s) => clampProduct(acc, s.id, s.got), prev));
+        const name = (id: number) => byIdRef.current.get(id)?.name ?? "Un producto";
+        setStockNotice(
+          short
+            .map((s) =>
+              !s.available
+                ? `${name(s.id)} ya no está disponible: lo sacamos de tu pedido.`
+                : s.got > 0
+                  ? `De ${name(s.id)} quedaban solo ${s.got}: te dejamos ${s.got} en el pedido.`
+                  : `${name(s.id)} se agotó (alguien lo pidió antes): lo sacamos de tu pedido.`,
+            )
+            .join(" "),
+        );
+      }
+    }
+
+    if (st.dirty) {
+      st.dirty = false;
+      void runSyncRef.current();
+    }
+  }, [holdSession, setCart, setHeld]);
+  useEffect(() => {
+    runSyncRef.current = runSync;
+  });
+
+  // Cada cambio del carrito se reserva (con una pausa corta para juntar toques seguidos).
+  const wantedKey = JSON.stringify(
+    Object.entries(wantedByProduct(cart)).sort(([a], [b]) => Number(a) - Number(b)),
+  );
+  const hasHeld = Object.keys(held).length > 0;
+  useEffect(() => {
+    if (!hydrated || !holdSession) return;
+    if (wantedKey === "[]" && !hasHeld) return;
+    const t = setTimeout(() => void runSyncRef.current(), 300);
+    return () => clearTimeout(t);
+    // hasHeld no va: solo se sincroniza cuando cambia el carrito
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, holdSession, wantedKey]);
+
+  // Mientras el carrito tenga algo, se renueva la reserva para que no venza.
+  const cartEmpty = cart.length === 0;
+  useEffect(() => {
+    if (!hydrated || cartEmpty) return;
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") void runSyncRef.current();
+    }, HOLD_RENEW_MS);
+    return () => clearInterval(id);
+  }, [hydrated, cartEmpty]);
+
+  // Stock en vivo: llega con el dato; sin dato (al volver a la pestaña o
+  // reconectar) se pide. Con carrito, la sincronización ya trae todo y además
+  // renueva la reserva por si venció mientras el celular estaba bloqueado.
+  const fetchStock = useJitteredCall(() => {
+    if (cartRef.current.length > 0) {
+      void runSyncRef.current();
+      return;
+    }
+    void getStockAction()
+      .then((items) => {
+        if (!items) return;
+        const next: StockOverride = {};
+        for (const it of items) next[it.id] = { stock: it.stock, available: it.available };
+        setStockOverride(next);
+      })
+      .catch(() => {});
+  }, 600);
+
+  const onStock = (payload?: StockPush) => {
+    if (!payload) {
+      fetchStock();
+      return;
+    }
+    // Si hay una reserva en curso, su respuesta trae el dato justo.
+    if (sync.current.inFlight) return;
+    const next: StockOverride = {};
+    for (const [id, stock, available] of payload) next[id] = { stock, available: available === 1 };
+    setStockOverride(next);
   };
 
   // ---------- seguimiento ----------
@@ -437,6 +687,7 @@ export function PedirApp({
   // ---------- enviar pedido ----------
   const submit = () => {
     setSubmitError(null);
+    submittingRef.current = true;
     const lines = cart
       .filter((l) => !lineIssue(l, byId))
       .map(({ productId, qty, removed, added, notes }) => ({
@@ -450,6 +701,7 @@ export function PedirApp({
     startTransition(async () => {
       try {
         const res = await placeOrderAction({
+          holdSession: holdSession || undefined,
           customerName: checkout.customerName.trim(),
           tableLabel: table || undefined,
           payment: checkout.payment,
@@ -459,8 +711,12 @@ export function PedirApp({
         });
         if (!res.ok) {
           setSubmitError(res.error);
+          submittingRef.current = false;
+          void runSyncRef.current(); // ponerse al día con lo que queda
           return;
         }
+        // El pedido usó las reservas: ya no queda nada reservado.
+        setHeld(HELD_INIT);
         setOrders((prev) => [
           ...prev,
           {
@@ -474,7 +730,10 @@ export function PedirApp({
         navigate("seguimiento");
         setCart([]);
         setDraft(null);
+        sync.current.dirty = false;
+        submittingRef.current = false;
       } catch {
+        submittingRef.current = false;
         setSubmitError("No pudimos enviar el pedido. Revisá tu conexión y probá de nuevo.");
       }
     });
@@ -546,7 +805,8 @@ export function PedirApp({
               </section>
             )}
             <Carta
-              catalog={catalog}
+              catalog={liveCatalog}
+              remainingOf={remainingOf}
               tab={vs.tab}
               onTab={(tab) => setVs((p) => ({ ...p, tab }))}
               cart={cart}
@@ -569,6 +829,7 @@ export function PedirApp({
             <Carrito
               lines={cart}
               byId={byId}
+              remainingOf={remainingOf}
               undo={undo}
               onEdit={(l) =>
                 openSheet({
@@ -663,6 +924,7 @@ export function PedirApp({
           key={`${draft.productId}-${draft.lineId ?? "nuevo"}`}
           product={sheetProduct}
           draft={draft}
+          maxQty={sheetMax}
           onChange={setDraft}
           onClose={closeSheet}
           onConfirm={confirmSheet}
@@ -670,6 +932,9 @@ export function PedirApp({
       )}
 
       {anyActive && <LiveBridge onEvent={onLiveEvent} />}
+      {hydrated && !loadError && <StockBridge onStock={onStock} />}
+
+      {stockNotice && <AvisoStock text={stockNotice} onClose={() => setStockNotice(null)} />}
 
       <div aria-live="polite" className="sr-only">
         {readyNumbers.length > 0 ? `Tu pedido número ${readyNumbers.join(", ")} está listo.` : ""}

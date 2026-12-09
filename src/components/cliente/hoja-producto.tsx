@@ -9,6 +9,7 @@ import { MAX_NOTES, MAX_QTY } from "./cart-utils";
 type Props = {
   product: CatalogItem;
   draft: SheetDraft;
+  maxQty: number; // lo que queda libre (más lo de la línea que se edita)
   onChange: (d: SheetDraft) => void;
   onClose: () => void;
   onConfirm: () => void;
@@ -21,7 +22,7 @@ function toggle(list: string[], item: string): string[] {
   return list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
 }
 
-export function HojaProducto({ product, draft, onChange, onClose, onConfirm }: Props) {
+export function HojaProducto({ product, draft, maxQty, onChange, onClose, onConfirm }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   const [dragY, setDragY] = useState(0);
@@ -65,7 +66,10 @@ export function HojaProducto({ product, draft, onChange, onClose, onConfirm }: P
   }
 
   const editing = Boolean(draft.lineId);
-  const total = product.price * draft.qty;
+  const max = Math.max(0, Math.min(MAX_QTY, maxQty));
+  const qty = Math.max(1, Math.min(draft.qty, max || 1));
+  const total = product.price * qty;
+  const atMax = qty >= max;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center" onKeyDown={onKeyDown}>
@@ -206,6 +210,20 @@ export function HojaProducto({ product, draft, onChange, onClose, onConfirm }: P
           </div>
         </div>
 
+        {max < MAX_QTY && (
+          <p
+            aria-live="polite"
+            className="border-t border-line px-5 pt-2 text-sm font-semibold text-[#ff7a8a]"
+          >
+            {max <= 0
+              ? "No quedan más."
+              : editing
+                ? `Podés llevar hasta ${max}.`
+                : max === 1
+                  ? "¡Queda 1!"
+                  : `¡Quedan ${max}!`}
+          </p>
+        )}
         <div className="flex items-center gap-3 border-t border-line px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <div
             role="group"
@@ -214,8 +232,8 @@ export function HojaProducto({ product, draft, onChange, onClose, onConfirm }: P
           >
             <button
               type="button"
-              onClick={() => onChange({ ...draft, qty: Math.max(1, draft.qty - 1) })}
-              disabled={draft.qty <= 1}
+              onClick={() => onChange({ ...draft, qty: Math.max(1, qty - 1) })}
+              disabled={qty <= 1}
               aria-label="Una menos"
               className="h-12 w-12 text-2xl leading-none disabled:opacity-40"
             >
@@ -225,13 +243,13 @@ export function HojaProducto({ product, draft, onChange, onClose, onConfirm }: P
               aria-live="polite"
               className="min-w-7 text-center font-mono text-lg tabular-nums"
             >
-              {draft.qty}
+              {qty}
             </span>
             <button
               type="button"
-              onClick={() => onChange({ ...draft, qty: Math.min(MAX_QTY, draft.qty + 1) })}
-              disabled={draft.qty >= MAX_QTY}
-              aria-label="Una más"
+              onClick={() => onChange({ ...draft, qty: Math.min(max, qty + 1) })}
+              disabled={atMax}
+              aria-label={atMax && max < MAX_QTY ? "No quedan más" : "Una más"}
               className="h-12 w-12 text-2xl leading-none text-gold disabled:opacity-40"
             >
               +
@@ -240,10 +258,17 @@ export function HojaProducto({ product, draft, onChange, onClose, onConfirm }: P
           <button
             type="button"
             onClick={onConfirm}
-            className="min-h-12 flex-1 rounded-xl bg-gold px-4 text-base font-bold text-background transition-transform active:scale-[0.98]"
+            disabled={max <= 0}
+            className="min-h-12 flex-1 disabled:opacity-40 rounded-xl bg-gold px-4 text-base font-bold text-background transition-transform active:scale-[0.98]"
           >
-            {editing ? "Guardar cambios" : "Agregar"} ·{" "}
-            <span className="font-mono tabular-nums">{formatMoney(total)}</span>
+            {max <= 0 ? (
+              "Se agotó"
+            ) : (
+              <>
+                {editing ? "Guardar cambios" : "Agregar"} ·{" "}
+                <span className="font-mono tabular-nums">{formatMoney(total)}</span>
+              </>
+            )}
           </button>
         </div>
       </div>

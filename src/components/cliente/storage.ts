@@ -11,6 +11,8 @@ export const KEYS = {
   view: "pedidos:v2:view",
   orders: "pedidos:v2:orders",
   mesaQr: "pedidos:v2:mesaqr",
+  holdSession: "pedidos:v2:hold",
+  held: "pedidos:v2:held",
 } as const;
 
 export const TOKENS_COOKIE = "pedidos_tokens";
@@ -258,4 +260,33 @@ export function sanitizeOrders(v: unknown): OrderRef[] {
 export const STR_INIT = "";
 export function sanitizeStr(v: unknown): string {
   return typeof v === "string" ? v : "";
+}
+
+// ---------- reservas de stock del carrito ----------
+// id de este celular para sus reservas, y cuánto tiene reservado de cada
+// producto según la última respuesta del servidor ({ "<productId>": qty }).
+export type Held = Record<string, number>;
+export const HELD_INIT: Held = {};
+export function sanitizeHeld(v: unknown): Held {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return HELD_INIT;
+  const out: Held = {};
+  for (const [k, n] of Object.entries(v as Record<string, unknown>)) {
+    if (/^\d{1,9}$/.test(k) && Number.isInteger(n) && (n as number) > 0) out[k] = n as number;
+  }
+  return out;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function sanitizeSession(v: unknown): string {
+  return typeof v === "string" && UUID_RE.test(v) ? v : "";
+}
+
+// uuid v4 al azar. crypto.randomUUID solo existe con https; getRandomValues
+// también anda por http (p. ej. probando desde el celular en la red local).
+export function newSessionId(): string {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }

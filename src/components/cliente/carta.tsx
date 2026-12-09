@@ -2,7 +2,7 @@
 
 import type { CartLine, CatalogItem, Category } from "@/lib/types";
 import { formatMoney } from "@/lib/format";
-import { hasOptions, isSoldOut } from "./cart-utils";
+import { hasOptions, LOW_STOCK } from "./cart-utils";
 
 const TABS: { id: Category; label: string }[] = [
   { id: "comida", label: "Comida" },
@@ -14,6 +14,7 @@ type Props = {
   tab: Category;
   onTab: (t: Category) => void;
   cart: CartLine[];
+  remainingOf: (p: CatalogItem) => number;
   onQuickAdd: (p: CatalogItem) => void;
   onQuickDec: (p: CatalogItem) => void;
   onCustomize: (p: CatalogItem) => void;
@@ -24,6 +25,7 @@ export function Carta({
   tab,
   onTab,
   cart,
+  remainingOf,
   onQuickAdd,
   onQuickDec,
   onCustomize,
@@ -72,10 +74,13 @@ export function Carta({
           </li>
         )}
         {items.map((p) => {
-          const soldOut = isSoldOut(p);
           const options = hasOptions(p);
           const lines = cart.filter((l) => l.productId === p.id);
           const inCart = lines.reduce((n, l) => n + l.qty, 0);
+          const left = remainingOf(p);
+          // Agotado: no queda nada y tampoco tiene en el carrito.
+          const soldOut = !p.available || (left <= 0 && inCart === 0);
+          const noMore = !soldOut && left <= 0;
           const simpleLine = !options
             ? lines.find((l) => l.removed.length === 0 && l.added.length === 0 && !l.notes)
             : undefined;
@@ -104,6 +109,17 @@ export function Carta({
                     </span>
                   ) : (
                     <>
+                      {noMore ? (
+                        <span className="rounded-md border border-gold/60 px-1.5 py-0.5 text-xs font-semibold text-gold">
+                          Tenés los últimos
+                        </span>
+                      ) : (
+                        left <= LOW_STOCK && (
+                          <span className="rounded-md bg-flag/15 px-1.5 py-0.5 text-xs font-semibold text-[#ff7a8a]">
+                            {left === 1 ? "¡Queda 1!" : `¡Quedan ${left}!`}
+                          </span>
+                        )
+                      )}
                       {options && (
                         <span className="text-xs text-muted">Se puede personalizar</span>
                       )}
@@ -141,8 +157,13 @@ export function Carta({
                     <button
                       type="button"
                       onClick={() => onQuickAdd(p)}
-                      aria-label={`Agregar una unidad de ${p.name}`}
-                      className="h-12 w-12 text-2xl leading-none text-gold"
+                      aria-disabled={noMore}
+                      aria-label={
+                        noMore
+                          ? `No quedan más ${p.name}`
+                          : `Agregar una unidad de ${p.name}`
+                      }
+                      className={`h-12 w-12 text-2xl leading-none text-gold ${noMore ? "opacity-40" : ""}`}
                     >
                       +
                     </button>
@@ -150,14 +171,17 @@ export function Carta({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => (options ? onCustomize(p) : onQuickAdd(p))}
+                    onClick={() => (options && !noMore ? onCustomize(p) : onQuickAdd(p))}
                     aria-label={
                       options
                         ? `Personalizar y agregar ${p.name}`
                         : `Agregar ${p.name}`
                     }
                     aria-haspopup={options ? "dialog" : undefined}
-                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gold text-3xl font-bold leading-none text-background transition-transform active:scale-95"
+                    aria-disabled={noMore}
+                    className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gold text-3xl font-bold leading-none text-background transition-transform active:scale-95 ${
+                      noMore ? "opacity-40" : ""
+                    }`}
                   >
                     +
                   </button>

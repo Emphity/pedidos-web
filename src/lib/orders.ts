@@ -40,6 +40,12 @@ const optionList = z
 
 export const placeOrderSchema = z
   .object({
+    // Reservas del carrito de este celular (migración 006). Si no viene o no
+    // es válida, el pedido descuenta del stock libre como antes.
+    holdSession: z
+      .string()
+      .optional()
+      .transform((v) => (v && UUID_RE.test(v) ? v.toLowerCase() : undefined)),
     customerName: z
       .string()
       .trim()
@@ -344,6 +350,7 @@ export async function createOrder(
   }
   const input = parsed.data;
   const payload = {
+    holdSession: input.holdSession ?? null,
     customerName: input.customerName,
     tableLabel: input.tableLabel ? input.tableLabel : null,
     payment: input.payment,

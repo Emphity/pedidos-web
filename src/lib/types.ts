@@ -29,6 +29,16 @@ export type CatalogItem = {
   available: boolean;
 };
 
+// ---------- Stock en vivo ----------
+// `stock` es lo que queda LIBRE: lo que está en carritos de otros (reservado)
+// ya está descontado. `held` es lo que este celular tiene reservado.
+export type StockItem = { id: number; stock: number; available: boolean };
+export type HeldStockItem = StockItem & { held: number };
+
+export type SyncCartResult =
+  | { ok: true; items: HeldStockItem[] }
+  | { ok: false; error: string };
+
 // ---------- Carrito (vive en el navegador, localStorage) ----------
 export type CartLine = {
   lineId: string; // id local, para editar/borrar una línea concreta
@@ -48,6 +58,7 @@ export type CheckoutDraft = {
 
 // Payload que el celular manda a placeOrderAction
 export type PlaceOrderInput = {
+  holdSession?: string; // id de las reservas de este celular (ver StockItem)
   customerName: string;
   tableLabel?: string;
   payment: PaymentMethod;
