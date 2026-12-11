@@ -135,7 +135,7 @@ function AvisoListo({ numbers, onClose }: { numbers: number[]; onClose: () => vo
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="listo-titulo"
-      className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-4 bg-navy px-6 text-center"
+      className="aviso-listo fixed inset-0 z-[60] flex flex-col items-center justify-center gap-4 px-6 text-center"
     >
       <p id="listo-titulo" className="font-display text-4xl uppercase">
         Tu pedido está listo

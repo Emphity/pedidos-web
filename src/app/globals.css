@@ -195,3 +195,21 @@ input, textarea, select { font-size: 16px; }
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+/* Aviso "Tu pedido está listo" en el celular: el fondo pasa suave de gris a
+   azul y vuelve, un ciclo cada 4 s. Es un fundido lento (no un destello):
+   muy por debajo de los 3 cambios por segundo que pueden afectar a personas
+   con epilepsia fotosensible, y sin rojo saturado. Con "reducir movimiento"
+   queda quieto en azul. */
+@keyframes listo-latido {
+  0%, 100% { background-color: #3a4250; }
+  50% { background-color: #0b5fa8; }
+}
+.aviso-listo {
+  background-color: #0b5fa8;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .aviso-listo {
+    animation: listo-latido 4s ease-in-out infinite;
+  }
+}
