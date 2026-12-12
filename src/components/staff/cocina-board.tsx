@@ -229,8 +229,7 @@ function Board({
   }
 
   const items = produccion([...lists.queue, ...lists.preparing]);
-  const compactQueue = lists.queue.length > 4;
-  const compactPrep = lists.preparing.length > 4;
+  const lanes = groupByCook(lists.preparing);
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
@@ -239,7 +238,7 @@ function Board({
       <div className="flex items-center justify-end gap-2 px-4 pt-2">
         <Link
           href="/cocina/tv"
-          className="mr-auto flex min-h-12 items-center rounded-lg border border-line px-4 text-base font-semibold text-muted hover:text-foreground"
+          className="mr-auto flex min-h-11 items-center rounded-lg border border-line px-4 text-sm font-semibold text-muted hover:text-foreground"
         >
           Abrir vista TV
         </Link>
@@ -252,14 +251,14 @@ function Board({
             setLocalValue(MUTE_KEY, next ? "1" : "0");
             if (!next) beep();
           }}
-          className="min-h-12 rounded-lg border border-line px-4 text-base font-semibold text-muted hover:text-foreground"
+          className="min-h-11 rounded-lg border border-line px-4 text-sm font-semibold text-muted hover:text-foreground"
         >
           {muted ? "Sonido silenciado" : "Sonido activado"}
         </button>
         <button
           type="button"
           onClick={toggleFullscreen}
-          className="min-h-12 rounded-lg border border-line px-4 text-base font-semibold text-muted hover:text-foreground"
+          className="min-h-11 rounded-lg border border-line px-4 text-sm font-semibold text-muted hover:text-foreground"
         >
           {fullscreen ? "Salir de pantalla completa" : "Pantalla completa"}
         </button>
@@ -267,54 +266,75 @@ function Board({
 
       <ProduccionStrip items={items} />
 
-      <main className="grid min-h-0 flex-1 grid-cols-1 grid-rows-2 gap-4 p-4 lg:grid-cols-2 lg:grid-rows-1">
+      <main className="grid min-h-0 flex-1 grid-cols-1 grid-rows-2 gap-3 p-3 lg:grid-cols-[2fr_3fr] lg:grid-rows-1">
         <Column
           title="Por tomar"
           count={lists.queue.length}
           refEl={queueColumn}
           empty="No hay pedidos por tomar. Cuando finanzas acepte un pago, aparece acá."
         >
-          {lists.queue.map((o) => (
-            <Talon
-              key={o.id}
-              order={o}
-              now={now}
-              compact={compactQueue}
-              busy={pending}
-              primary={{ label: "Tomar pedido", onClick: () => setClaimTarget(o) }}
-            />
-          ))}
+          <Grid>
+            {lists.queue.map((o, i) => (
+              <Talon
+                key={o.id}
+                order={o}
+                now={now}
+                busy={pending}
+                siguiente={i === 0}
+                primary={{ label: "Asignar", onClick: () => setClaimTarget(o) }}
+              />
+            ))}
+          </Grid>
         </Column>
 
         <Column
           title="En preparación"
           count={lists.preparing.length}
-          empty="Nada en preparación. Tomá un pedido de la izquierda."
+          empty="Nadie está cocinando. Asigná un pedido de la izquierda."
         >
-          {lists.preparing.map((o) => (
-            <Talon
-              key={o.id}
-              order={o}
-              now={now}
-              compact={compactPrep}
-              busy={pending}
-              primary={{ label: "Marcar listo", onClick: () => markReady(o) }}
-              secondary={{ label: "Soltar", onClick: () => release(o) }}
-            />
-          ))}
+          <div className="flex flex-col gap-4">
+            {lanes.map((lane) => (
+              <section
+                key={lane.cook}
+                aria-label={`Pedidos de ${lane.cook}`}
+                className="rounded-xl bg-soft/60 p-3"
+              >
+                <h3 className="mb-2 flex items-center justify-between gap-3 px-1">
+                  <span className="font-display text-2xl uppercase tracking-wide text-gold">
+                    {lane.cook}
+                  </span>
+                  <span className="font-mono text-sm text-muted tabular-nums">
+                    {lane.orders.length} {lane.orders.length === 1 ? "pedido" : "pedidos"}
+                  </span>
+                </h3>
+                <Grid>
+                  {lane.orders.map((o) => (
+                    <Talon
+                      key={o.id}
+                      order={o}
+                      now={now}
+                      busy={pending}
+                      primary={{ label: "Listo", onClick: () => markReady(o) }}
+                      secondary={{ label: "Soltar", onClick: () => release(o) }}
+                    />
+                  ))}
+                </Grid>
+              </section>
+            ))}
+          </div>
         </Column>
       </main>
 
-      <footer className="flex items-center gap-5 border-t border-line bg-card px-6 py-3">
-        <h2 className="font-display text-3xl uppercase tracking-wide">Listos</h2>
+      <footer className="flex items-center gap-4 border-t border-line bg-card px-4 py-2">
+        <h2 className="font-display text-2xl uppercase tracking-wide">Listos</h2>
         {lists.ready.length === 0 ? (
-          <p className="text-lg text-muted">Todavía no salió ninguno.</p>
+          <p className="text-base text-muted">Todavía no salió ninguno.</p>
         ) : (
           <ul className="flex flex-wrap gap-3">
             {lists.ready.map((o) => (
               <li
                 key={o.id}
-                className="rounded-lg bg-papel px-4 font-display text-4xl text-tinta"
+                className="rounded-lg bg-papel px-3 font-display text-2xl text-tinta"
               >
                 {o.number}
               </li>
@@ -326,7 +346,7 @@ function Board({
       <Modal
         open={claimTarget !== null}
         onClose={() => setClaimTarget(null)}
-        title={claimTarget ? `Tomar #${claimTarget.number}` : "Tomar pedido"}
+        title={claimTarget ? `Asignar #${claimTarget.number}` : "Asignar pedido"}
       >
         {claimTarget && (
           <ClaimForm
@@ -358,35 +378,61 @@ function Column({
       aria-label={title}
       className="flex min-h-0 flex-col rounded-2xl border border-line bg-card/60"
     >
-      <h2 className="flex items-center gap-4 border-b border-line px-5 py-3 font-display text-4xl uppercase tracking-wide">
+      <h2 className="flex items-center gap-3 border-b border-line px-4 py-2 font-display text-2xl uppercase tracking-wide">
         {title}
-        <span className="rounded-full bg-soft px-4 font-mono text-2xl tabular-nums">
+        <span className="rounded-full bg-soft px-3 font-mono text-lg tabular-nums">
           {count}
         </span>
       </h2>
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {count === 0 ? (
-          <p className="px-4 py-16 text-center text-2xl text-muted">{empty}</p>
+          <p className="px-4 py-12 text-center text-lg text-muted">{empty}</p>
         ) : (
-          <div className="flex flex-col gap-5">{children}</div>
+          children
         )}
       </div>
     </section>
   );
 }
 
+function Grid({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] items-start gap-3">
+      {children}
+    </div>
+  );
+}
+
+type Lane = { cook: string; orders: StaffOrder[] };
+
+// Agrupa los pedidos en preparación por quién los tiene asignados (más viejo primero).
+function groupByCook(orders: StaffOrder[]): Lane[] {
+  const map = new Map<string, Lane>();
+  const sorted = [...orders].sort(
+    (a, b) => Date.parse(a.paidAt ?? a.createdAt) - Date.parse(b.paidAt ?? b.createdAt),
+  );
+  for (const o of sorted) {
+    const cook = (o.claimedBy ?? "").trim() || "Sin nombre";
+    const key = cook.toLowerCase();
+    const lane = map.get(key) ?? { cook, orders: [] };
+    lane.orders.push(o);
+    map.set(key, lane);
+  }
+  return [...map.values()].sort((a, b) => a.cook.localeCompare(b.cook, "es"));
+}
+
 function Talon({
   order: o,
   now,
-  compact,
   busy,
+  siguiente,
   primary,
   secondary,
 }: {
   order: StaffOrder;
   now: number;
-  compact: boolean;
   busy: boolean;
+  siguiente?: boolean;
   primary: { label: string; onClick: () => void };
   secondary?: { label: string; onClick: () => void };
 }) {
@@ -398,57 +444,39 @@ function Talon({
       ? "bg-flag text-white"
       : minutes >= 10
         ? "bg-gold text-tinta"
-        : "text-tinta";
+        : "bg-tinta/10 text-tinta";
 
   return (
-    <article className="talon px-7 py-5">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p
-            className={`font-display leading-none ${
-              compact ? "text-7xl" : "text-9xl"
-            }`}
-          >
-            {o.number}
-          </p>
-          <p className={`mt-1 font-semibold ${compact ? "text-xl" : "text-2xl"}`}>
-            {o.tableLabel ? `Mesa ${o.tableLabel} · ` : ""}
-            {o.customerName}
-          </p>
-        </div>
-        <div className="flex flex-col items-end gap-3">
-          <p
-            aria-label="Tiempo de espera"
-            className={`rounded-lg px-3 py-1 font-mono font-bold tabular-nums ${timerTone} ${
-              compact ? "text-3xl" : "text-5xl"
-            }`}
-          >
-            {now > 0 ? clock(ms) : "--:--"}
-          </p>
-          {o.claimedBy && (
-            <span
-              className={`sello sello-animado text-navy ${
-                compact ? "text-2xl" : "text-4xl"
-              }`}
-            >
-              {o.claimedBy}
-            </span>
-          )}
-        </div>
+    <article className="talon flex flex-col px-4 py-3">
+      {siguiente && (
+        <p className="-mx-4 -mt-3 mb-2 bg-navy px-4 py-0.5 text-xs font-extrabold uppercase tracking-wide text-white">
+          Siguiente
+        </p>
+      )}
+      <div className="flex items-center justify-between gap-2">
+        <p className="font-display text-4xl leading-none">{o.number}</p>
+        <p
+          aria-label="Tiempo de espera"
+          className={`rounded-md px-2 py-0.5 font-mono text-lg font-bold tabular-nums ${timerTone}`}
+        >
+          {now > 0 ? clock(ms) : "--:--"}
+        </p>
       </div>
+      <p className="mt-1 truncate text-base font-semibold">
+        {o.customerName}
+        {o.tableLabel ? <span className="font-normal opacity-70"> · Mesa {o.tableLabel}</span> : null}
+      </p>
 
-      <div className="talon-corte my-4" />
+      <div className="talon-corte my-2" />
 
-      <OrderLines lines={o.lines} size={compact ? "lg" : "xl"} tone="paper" />
+      <OrderLines lines={o.lines} size="md" tone="paper" />
 
-      <div className="mt-5 flex flex-wrap gap-3">
+      <div className="mt-3 flex gap-2">
         <button
           type="button"
           disabled={busy}
           onClick={primary.onClick}
-          className={`rounded-xl border-2 border-tinta bg-gold font-bold text-background hover:brightness-105 disabled:opacity-40 ${
-            compact ? "min-h-14 px-6 text-xl" : "min-h-16 px-8 text-3xl"
-          }`}
+          className="min-h-11 flex-1 rounded-lg border-2 border-tinta bg-gold px-3 text-base font-bold text-background hover:brightness-105 disabled:opacity-40"
         >
           {primary.label}
         </button>
@@ -457,9 +485,7 @@ function Talon({
             type="button"
             disabled={busy}
             onClick={secondary.onClick}
-            className={`rounded-xl border-2 border-tinta/60 font-bold text-tinta hover:bg-tinta/10 disabled:opacity-40 ${
-              compact ? "min-h-14 px-5 text-xl" : "min-h-16 px-6 text-2xl"
-            }`}
+            className="min-h-11 rounded-lg border-2 border-tinta/60 px-3 text-base font-bold text-tinta hover:bg-tinta/10 disabled:opacity-40"
           >
             {secondary.label}
           </button>
@@ -509,8 +535,7 @@ function ClaimForm({
       }}
     >
       <p className="text-muted">
-        Elegí quién lo prepara. El nombre queda en el pedido para que nadie lo
-        pise.
+        ¿Quién lo prepara? El nombre queda en el pedido y aparece en su carril.
       </p>
       {names.length > 0 && (
         <div role="group" aria-label="Cocineros recientes" className="flex flex-wrap gap-2">
@@ -557,7 +582,7 @@ function ClaimForm({
           disabled={!clean}
           className="min-h-12 rounded-lg bg-gold px-6 text-lg font-bold text-background disabled:opacity-40"
         >
-          Tomar pedido
+          Asignar
         </button>
       </div>
     </form>

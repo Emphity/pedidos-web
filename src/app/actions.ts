@@ -2,6 +2,7 @@
 
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
+import { buffetOpen, BUFFET_OPENS_LABEL } from "@/lib/config";
 import type {
   ActionResult,
   ClientOrderView,
@@ -84,6 +85,9 @@ export async function placeOrderAction(input: PlaceOrderInput): Promise<PlaceOrd
   try {
     if (!rateLimit(await clientKey("order"), 6, 60_000)) {
       return { ok: false, error: "Mandaste varios pedidos seguidos, esperá un minuto y probá de nuevo" };
+    }
+    if (!buffetOpen()) {
+      return { ok: false, error: `El buffet se habilita a las ${BUFFET_OPENS_LABEL} hs. Probá de nuevo a esa hora.` };
     }
     const placed = await createOrder(input);
     revalidateViews();

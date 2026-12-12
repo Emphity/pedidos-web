@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { HeroWaves } from "@/components/hero-waves";
 import { AutoRefresh } from "@/components/client-utils";
 import { TuPedido } from "@/components/home/tu-pedido";
+import { BuffetGate } from "@/components/cliente/buffet-gate";
 import { ComoFunciona } from "@/components/home/como-funciona";
 import { getKitchenStatsCached as getKitchenStats, listCatalogCached as listCatalog } from "@/lib/orders";
 import { formatMoney } from "@/lib/format";
@@ -215,6 +216,7 @@ export default async function Home({ searchParams }: PageProps<"/">) {
   return (
     <div className="flex min-h-dvh flex-col">
       <AutoRefresh jitterMs={2500} />
+      <BuffetGate mode="modal" serverNow={Date.now()} />
 
       <TuPedido pedirHref={pedirHref} />
 

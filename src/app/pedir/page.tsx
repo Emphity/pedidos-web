@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 import { listCatalog } from "@/lib/orders";
 import { PedirApp } from "@/components/cliente/pedir-app";
+import { BuffetGate } from "@/components/cliente/buffet-gate";
 import type { CatalogItem } from "@/lib/types";
 
 export default async function PedirPage({ searchParams }: PageProps<"/pedir">) {
@@ -17,5 +18,9 @@ export default async function PedirPage({ searchParams }: PageProps<"/pedir">) {
     loadError = true;
   }
 
-  return <PedirApp catalog={catalog} mesa={mesa} loadError={loadError} />;
+  return (
+    <BuffetGate mode="page" serverNow={Date.now()}>
+      <PedirApp catalog={catalog} mesa={mesa} loadError={loadError} />
+    </BuffetGate>
+  );
 }

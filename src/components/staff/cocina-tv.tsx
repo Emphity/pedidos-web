@@ -18,7 +18,7 @@ import { useNow } from "./use-now";
 // ---------- umbrales de espera (minutos desde paidAt ?? createdAt) ----------
 const DELAY_MIN = 8; // desde acá: DEMORADO (dorado)
 const LATE_MIN = 12; // desde acá: ATRASADO (rojo, pulso lento)
-const MAX_LISTOS = 6;
+const MAX_LISTOS = 12;
 const ARRIVAL_MS = 8000; // cuánto se destaca un pedido nuevo
 
 // ---------- medidas (vw) ----------
@@ -27,18 +27,19 @@ const GAP = 1;
 const HEADER_H = 4.4;
 const COL_HEAD_H = 3.6;
 const BODY_PAD = 0.8;
-const S_MAX = 2.3; // tamaño base de texto del ticket (vw)
-const S_MIN = 1.6;
-const S_STEP = 0.1;
-const COL_FR = [0.34, 0.46, 0.2] as const; // por tomar / en preparación / listos
+const S_MAX = 1.15; // tamaño base de texto del ticket (vw): chico, para que entren muchos
+const S_MIN = 0.8;
+const S_STEP = 0.05;
+const COL_FR = [0.3, 0.56, 0.14] as const; // por tomar / en preparación / listos
 const TICKET_GAP = 0.45; // em entre tickets
 const COL_GAP = 0.6; // em entre columnas internas
 
-// Pasos de densidad, de más grande a más chico; a igual tamaño prueba 1 y 2 columnas.
-const STEPS: { s: number; cols: 1 | 2 }[] = [];
+const TICKET_MIN_EM = 11; // ancho mínimo de cada talón: la grilla pone tantos por fila como entren
+
+// Pasos de densidad, de más grande a más chico.
+const STEPS: { s: number; cols: 1 }[] = [];
 for (let s = S_MAX; s >= S_MIN - 1e-6; s -= S_STEP) {
   STEPS.push({ s: Math.round(s * 100) / 100, cols: 1 });
-  STEPS.push({ s: Math.round(s * 100) / 100, cols: 2 });
 }
 
 type Tone = "normal" | "demorado" | "atrasado";
@@ -209,19 +210,6 @@ function arrange(lanes: Lane[], compact: number, drop: number) {
   return { lanes: out, hidden };
 }
 
-// Reparte carriles en columnas equilibrando por cantidad de pedidos.
-function splitLanes(lanes: Shown[], cols: number): Shown[][] {
-  const out: Shown[][] = Array.from({ length: cols }, () => []);
-  const load = Array.from({ length: cols }, () => 0);
-  for (const l of lanes) {
-    let k = 0;
-    for (let c = 1; c < cols; c++) if (load[c] < load[k]) k = c;
-    out[k].push(l);
-    load[k] += l.full.length * 3 + l.compact.length + 1;
-  }
-  return out.filter((c) => c.length > 0);
-}
-
 // ---------- componente ----------
 export function CocinaTv({
   queue,
@@ -269,7 +257,6 @@ export function CocinaTv({
     allLanes.reduce((a, l) => a + l.orders.length - 1, 0),
   );
   const pArr = arrange(allLanes, pFit.compact, pFit.drop);
-  const pCols = pArr.lanes.length > 1 ? splitLanes(pArr.lanes, pFit.cols) : [pArr.lanes];
 
   // Pedidos nuevos en "Por tomar": se anotan durante el render (sin efecto) y se
   // destacan unos segundos; el aviso sonoro va aparte, en un efecto.
@@ -390,7 +377,6 @@ export function CocinaTv({
               <Pile
                 lane={qArr.lanes[0]}
                 s={qFit.s}
-                cols={qFit.cols}
                 now={now}
                 primero
                 isFresh={isFresh}
@@ -405,23 +391,17 @@ export function CocinaTv({
             <Vacio>Nadie está cocinando todavía.</Vacio>
           ) : (
             <>
-              <div className="flex items-start" style={{ gap: `${COL_GAP * pFit.s}vw` }}>
-                {pCols.map((lanes, c) => (
-                  <div
-                    key={c}
-                    className="flex min-w-0 flex-1 flex-col"
-                    style={{ gap: `${0.7 * pFit.s}vw` }}
-                  >
-                    {lanes.map((lane) => (
-                      <LaneView
-                        key={lane.cook}
-                        lane={lane}
-                        s={pFit.s}
-                        now={now}
-                        innerCols={pCols.length === 1 ? pFit.cols : 1}
-                      />
-                    ))}
-                  </div>
+              {/* Una columna por persona; sus pedidos apilados, el más viejo arriba. */}
+              <div
+                className="grid items-start"
+                style={{
+                  fontSize: `${pFit.s}vw`,
+                  gridTemplateColumns: `repeat(${Math.max(1, pArr.lanes.length)}, minmax(0, 1fr))`,
+                  gap: `${0.6 * pFit.s}vw`,
+                }}
+              >
+                {pArr.lanes.map((lane) => (
+                  <LaneView key={lane.cook} lane={lane} s={pFit.s} now={now} />
                 ))}
               </div>
               <Mas hidden={pArr.hidden} />
@@ -433,17 +413,17 @@ export function CocinaTv({
           {shownReady.length === 0 ? (
             <Vacio>Todavía no salió ninguno.</Vacio>
           ) : (
-            <ul className="flex flex-col gap-[0.5vw]">
+            <ul className="flex flex-col gap-[0.35vw]">
               {shownReady.map((o, i) => (
                 <li
                   key={o.id}
                   className="flex items-center gap-[1vw] rounded-[0.6vw] bg-papel px-[1vw] py-[0.4vw] text-tinta"
-                  style={{ opacity: 1 - i * 0.12 }}
+                  style={{ opacity: Math.max(0.35, 1 - i * 0.06) }}
                 >
-                  <span className="font-display text-[4vw] leading-none">
+                  <span className="font-display text-[2.6vw] leading-none">
                     {o.number}
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-[2vw] font-bold">
+                  <span className="min-w-0 flex-1 truncate text-[1.3vw] font-bold">
                     {o.customerName}
                   </span>
                 </li>
@@ -570,14 +550,12 @@ function Mas({ hidden }: { hidden: StaffOrder[] }) {
 function Pile({
   lane,
   s,
-  cols,
   now,
   primero,
   isFresh,
 }: {
   lane: Shown;
   s: number;
-  cols: number;
   now: number;
   primero?: boolean;
   isFresh?: (id: number) => boolean;
@@ -587,9 +565,9 @@ function Pile({
       <div
         className="grid items-start"
         style={{
-          // Nunca más columnas que tickets completos: uno solo a media columna
-          // queda angosto, el texto se parte y ocupa el doble de alto.
-          gridTemplateColumns: `repeat(${Math.max(1, Math.min(cols, lane.full.length))}, minmax(0, 1fr))`,
+          // Tantos talones por fila como entren, cada uno de ancho fijo.
+          fontSize: `${s}vw`,
+          gridTemplateColumns: `repeat(auto-fill, minmax(min(${TICKET_MIN_EM}em, 100%), 1fr))`,
           gap: `${TICKET_GAP * s}vw ${COL_GAP * s}vw`,
         }}
       >
@@ -672,12 +650,10 @@ function LaneView({
   lane,
   s,
   now,
-  innerCols,
 }: {
   lane: Shown;
   s: number;
   now: number;
-  innerCols: number;
 }) {
   return (
     <section
@@ -694,7 +670,7 @@ function LaneView({
         </span>
       </h3>
       <div className="px-[0.4vw]">
-        <Pile lane={lane} s={s} cols={innerCols} now={now} />
+        <Pile lane={lane} s={s} now={now} />
       </div>
     </section>
   );
@@ -761,10 +737,10 @@ function Ticket({
       {/* Número y reloj en una fila; el nombre abajo, con todo el ancho: en
           columnas angostas no se aplasta ni se corta letra por letra. */}
       <div className="flex items-center justify-between gap-[0.5em]">
-        <p className="font-display text-[2.8em] leading-none">{o.number}</p>
+        <p className="font-display text-[2.2em] leading-none">{o.number}</p>
         <p
           aria-label="Tiempo de espera"
-          className={`shrink-0 rounded-[0.2em] px-[0.3em] font-mono text-[1.25em] font-bold leading-tight tabular-nums ${timerTone}`}
+          className={`shrink-0 rounded-[0.2em] px-[0.3em] font-mono text-[1.1em] font-bold leading-tight tabular-nums ${timerTone}`}
         >
           {now > 0 ? clock(ms) : "--:--"}
         </p>
