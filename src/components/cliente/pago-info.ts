@@ -1,14 +1,13 @@
 // =====================================================================
-// DATOS DE TRANSFERENCIA — COMPLETAR ANTES DE LA FIESTA
-// Reemplazá los valores "COMPLETAR…" por los reales. Mientras sigan así, la
-// transferencia igual funciona (no bloquea): el checkout no muestra los datos y
-// le pide al cliente que consulte el alias en la mesa de finanzas.
+// DATOS DE TRANSFERENCIA (Mercado Pago)
+// Si algún valor vuelve a decir "COMPLETAR…", el checkout no muestra los datos
+// y le pide al cliente que consulte el alias en la mesa del buffet.
 // =====================================================================
 export const PAYMENT_INFO = {
-  alias: "COMPLETAR.ALIAS",
-  cbu: "COMPLETAR CBU (22 dígitos)",
-  titular: "COMPLETAR TITULAR DE LA CUENTA",
-  banco: "COMPLETAR BANCO",
+  alias: "bata11.promesas",
+  cvu: "0000003100039373010316",
+  titular: "Juan Santiago Salvay Mendez",
+  banco: "Mercado Pago",
 };
 
 export function paymentInfoIncomplete(): boolean {

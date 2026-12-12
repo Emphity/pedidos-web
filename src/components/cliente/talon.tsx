@@ -28,7 +28,7 @@ export function statusMessage(o: ClientOrderView): string {
   switch (o.status) {
     case "pendiente_pago":
       return o.payment === "efectivo"
-        ? `Pagá en la mesa de finanzas y mostrá el número ${o.number}.`
+        ? `Andá a pagar en efectivo a la mesa del buffet y mostrá el número ${o.number}. Si no pagás, tu pedido no se prepara.`
         : "Estamos verificando tu transferencia. Cuando la confirmemos, el pedido pasa a cocina.";
     case "rechazado":
       return `No encontramos tu pago${

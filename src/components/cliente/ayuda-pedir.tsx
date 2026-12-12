@@ -59,7 +59,7 @@ const TARJETAS: Tarjeta[] = [
   {
     titulo: "Elegí cómo pagar y confirmá",
     texto:
-      "Elegí efectivo o transferencia y confirmá. Te damos un número: mostralo en la mesa de finanzas.",
+      "Elegí efectivo o transferencia y confirmá. Te damos un número: si pagás en efectivo, andá a pagarlo a la mesa del buffet.",
     ejemplo: (
       <div className="flex gap-2">
         <div className="flex flex-1 items-center gap-2 rounded-xl border-2 border-gold bg-card p-3">
